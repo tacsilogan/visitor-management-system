@@ -276,6 +276,7 @@ The app works without them; visitors see updates when they open it. To turn them
 | `FIREBASE_SERVICE_ACCOUNT_JSON` | no | Push notifications (step 7). |
 | `PUBLIC_BASE_URL` | no | The address of `phone_tracker`, for the ISATU seal in the app's emails. Without it, the address the request came in on is used, or Railway's own. |
 | `ISATU_APP_SIGNING_SHA256` | recommended | The SHA-256 fingerprint of the app's release key (the `SHA256:` line of `keytool -list -v -keystore isatu-visitor-release.jks`). The website then refuses any app file signed with another key. Without it, the first version published sets the key. |
+| `ISATU_ESRI_API_KEY` | for satellite pictures | Esri's access key, for the **Map / Satellite** switch in Campus Map (`CAMPUS_ROUTES.md`). Make a free ArcGIS Location Platform account at developers.arcgis.com, create an API key with the privilege *Location services › Basemaps › Static basemap tiles*, and limit it to the site's address (`https://isatuvisits.up.railway.app`) under its referrers. The key reaches only administrators' browsers. Keys expire (at most a year): when the pictures stop loading, the page says so; make a new key and replace this one. Without it, there is no Satellite switch. |
 | `ISATU_TRUST_PROXY` | set by the image | `1`: read the visitor's address and HTTPS from Railway's proxy. Use `0` on a server without a proxy in front. |
 | `VISITOR_APP_ENV` | set by the image | `production`. Never `development` online: it shows reset codes in API replies. |
 

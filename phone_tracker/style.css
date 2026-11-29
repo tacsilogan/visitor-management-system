@@ -19286,3 +19286,224 @@ table.adm-otable {
 .app-older li .ofc-btn {
     flex: none;
 }
+
+/* ---------- Campus map: keeping visitors on the route line, and satellite pictures ---------- */
+.campus-line-card {
+    display: flex;
+    margin-top: 12px;
+    padding: 12px;
+    flex-direction: column;
+    gap: 8px;
+    border: 1px solid #d6e4fa;
+    border-radius: 10px;
+    background: #f4f8fe;
+}
+
+.campus-line-card[hidden],
+.campus-line-card [hidden] {
+    display: none;
+}
+
+.campus-line-card h3 {
+    margin: 0;
+    color: #1d3557;
+    font-size: 13px;
+}
+
+.campus-line-card p {
+    margin: 0;
+    color: #33475b;
+    font-size: 11px;
+    line-height: 1.45;
+}
+
+#campusLineView,
+#campusLineEdit {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.campus-line-values {
+    display: flex;
+    margin: 0;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.campus-line-values div {
+    display: grid;
+    grid-template-columns: 46px 1fr;
+    align-items: baseline;
+    gap: 8px;
+}
+
+.campus-line-values dt {
+    color: #0755b5;
+    font-size: 16px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.campus-line-values dd {
+    margin: 0;
+    color: #33475b;
+    font-size: 11px;
+    line-height: 1.4;
+}
+
+.campus-line-card .campus-route-toggle {
+    margin: 0;
+}
+
+.campus-line-card .campus-line-note {
+    margin: 0;
+    color: #737d89;
+    font-size: 10px;
+}
+
+.campus-line-saved {
+    color: #127547 !important;
+    font-weight: 700;
+}
+
+.campus-line-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.campus-line-field-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    color: #26313f;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.campus-line-number {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: #33475b;
+    font-weight: 500;
+}
+
+.campus-line-number input {
+    width: 58px;
+    min-height: 32px;
+    padding: 0 6px;
+    border: 1px solid #cdd6e0;
+    border-radius: 7px;
+    background: #ffffff;
+    color: #1d3557;
+    font: inherit;
+    font-weight: 700;
+    text-align: right;
+}
+
+.campus-line-field input[type="range"] {
+    width: 100%;
+    margin: 0;
+    accent-color: #0755b5;
+}
+
+.campus-line-field small {
+    color: #737d89;
+    font-size: 10px;
+    line-height: 1.4;
+}
+
+.campus-line-warning {
+    padding: 7px 9px;
+    border: 1px solid #f5d38f;
+    border-radius: 8px;
+    background: #fff8e8;
+    color: #7a4b00 !important;
+}
+
+.campus-line-reset {
+    align-self: flex-start;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: #0755b5;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.campus-satellite-tip {
+    margin: 0 0 8px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: #eef4fd;
+    color: #1d3557;
+    font-size: 11px;
+    line-height: 1.45;
+}
+
+.campus-satellite-tip[hidden] {
+    display: none;
+}
+
+/* Map / Satellite, top right of the Campus map editor. */
+.campus-map-type {
+    display: inline-flex;
+    padding: 3px;
+    gap: 2px;
+    border-radius: 10px;
+    background: #ffffff;
+    box-shadow: 0 1px 5px rgba(15, 23, 42, 0.3);
+}
+
+.campus-map-type button {
+    min-height: 30px;
+    padding: 0 11px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: #26313f;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.campus-map-type button.is-on {
+    background: #0755b5;
+    color: #ffffff;
+}
+
+.campus-map-type button:focus-visible {
+    outline: 2px solid #0755b5;
+    outline-offset: 1px;
+}
+
+/* The page's general button, input, and label rules would otherwise win here. */
+.campus-line-card button {
+    margin: 0;
+    font-size: 12px;
+}
+
+.campus-line-card button.campus-line-reset {
+    font-size: 11px;
+}
+
+.campus-line-card label.campus-line-field-head {
+    margin: 0;
+}
+
+.campus-line-card .campus-line-number input {
+    margin: 0;
+}
+
+.campus-line-card .campus-line-field input[type="range"] {
+    height: 20px;
+    margin: 0;
+    padding: 0;
+}

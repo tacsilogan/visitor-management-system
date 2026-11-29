@@ -14,6 +14,7 @@ import ph.edu.isatu.visitor.data.ApiEnvelope
 import ph.edu.isatu.visitor.data.AppointmentData
 import ph.edu.isatu.visitor.data.CampusMapData
 import ph.edu.isatu.visitor.data.OfficesData
+import ph.edu.isatu.visitor.data.RouteLineDto
 import ph.edu.isatu.visitor.data.PasswordResetData
 import ph.edu.isatu.visitor.data.ProfileData
 import ph.edu.isatu.visitor.data.UserDto
@@ -274,6 +275,16 @@ class ApiModelTest {
         val map = gson.fromJson<ApiEnvelope<CampusMapData>>(json, campusMapType).data!!
         assertEquals(emptyList<WalkingRouteDto>(), map.walkingRoutes)
         assertNull(map.destination)
+        assertEquals("an older server: the recommended distances", RouteLineDto(15.0, 25.0), map.routeLine)
+    }
+
+    @Test
+    fun theAdminsRouteLineDistancesArriveWithTheCampusMap() {
+        val json = """{"success": true, "data": {"appointment_id": 7, "campus_configured": true, "stops": [],
+            "route_line": {"snap_meters": 12, "weak_gps_meters": 30}}}"""
+        val map = gson.fromJson<ApiEnvelope<CampusMapData>>(json, campusMapType).data!!
+        assertEquals(12.0, map.routeLine.snapMeters, 1e-9)
+        assertEquals(30.0, map.routeLine.weakGpsMeters, 1e-9)
     }
 
     @Test

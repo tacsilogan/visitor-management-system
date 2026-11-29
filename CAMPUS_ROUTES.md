@@ -58,9 +58,34 @@ The list groups routes by department. Use **Show** to zoom to a route, plus **Ed
 **Delete**. The coverage line at the top shows which departments still need a route, and
 flags in orange a department that has a route but no pin ("⚠ IT Department · no pin").
 
+**Satellite pictures.** Visitors' arrows are put on the route line (`VISITOR_NAVIGATION.md`,
+"On the route line"), so the line should run where people really walk. A route recorded by
+walking beside a building carries the same GPS error as a visitor's phone there. Once Esri's key
+is set on the server (`ISATU_ESRI_API_KEY`, `DEPLOYMENT.md`), a **Map / Satellite** switch shows
+at the top right of the Campus Map: drag each point onto the walkway you can see. While drawing
+or editing a route, the panel says so. The pictures are sharp to zoom 18 here; closer, they are
+enlarged. The map shows Esri's credit ("Powered by Esri" and the picture sources) as Esri
+requires. Without the key there is no switch, and everything else works as before. The choice
+of Map or Satellite is remembered in that browser.
+
 **Keep the screen on while recording.** Phones stop sharing a web page's location when the
 screen sleeps. The page asks the browser to keep the screen on, and it saves the unfinished
 route every few seconds. After a reload, **Continue** brings the route back, paused.
+
+**Keeping visitors on the line.** Under the list of routes, the same two distances for every
+route (`admin_route_line.php`, administrators only):
+
+- **Snap distance**, 5 to 30 m (15 m by default): a visitor's arrow is drawn on their route line
+  while GPS puts them this close to it.
+- **With weak GPS, up to**, from the snap distance to 40 m (25 m by default): used when the
+  phone says its GPS is weak, and while the visitor walks along the line.
+
+**Change distances** opens two number fields with sliders; the band around the selected route
+(or every route) on the map follows the numbers as they move. Under 10 m, or over 25 m, it says
+what to expect; **Use the recommended 15 m and 25 m** puts them back. Saving writes "Changed how
+far visitors stay on the line" to Activity, and visitors get the new distances within a minute,
+with the campus map, with no app update. **Show the band on the map** is remembered in that
+browser. Visitors never see the band, only the line.
 
 **Review warnings:**
 
@@ -99,8 +124,12 @@ Browsers share the location only with HTTPS pages or `localhost`.
 
   Deleting a department deletes its routes.
 - **`campus_places`:** gains `placed_by` (`map` or `gps`) and `accuracy_meters`.
+- **`mobile_api_settings`:** `route_snap_meters` and `route_weak_gps_meters`, once an
+  administrator saves the two distances (until then 15 and 25 apply; no database update to
+  import).
 - **Activity log entries:** "Updated the campus map", "Added a walking route",
-  "Edited a walking route", "Removed a walking route".
+  "Edited a walking route", "Removed a walking route", "Changed how far visitors stay on the
+  line".
 - **Permissions:** administrators can add, edit, and delete routes. Security can read them
   through `campus_routes.php`.
 
@@ -127,6 +156,8 @@ the app guides visitors along them instead of pointing in a straight line
   **Guide me out** can lead back along the route.
 - New or edited routes and pins reach visitors within a minute: the app reloads the campus
   map every minute during a visit, with no app update.
+- From app 0.14.0 the way is planned once and kept, and the arrow stays on its line by the
+  Admin's two distances, sent as `route_line` (`VISITOR_NAVIGATION.md`, **On the route line**).
 
 ## Files
 
@@ -139,4 +170,7 @@ the app guides visitors along them instead of pointing in a straight line
 | `phone_tracker/admin_save_campus_route.php` | Add or edit a route (POST, administrators) |
 | `phone_tracker/admin_delete_campus_route.php` | Delete a route (POST, administrators) |
 | `phone_tracker/campus_map_service.php` | Loading pins and routes; boundary math |
+| `phone_tracker/route_line_service.php` | The two distances for keeping visitors on the line; the satellite pictures' key |
+| `phone_tracker/admin_route_line.php` | Save the two distances (POST, administrators) |
+| `phone_tracker/tools/route_line_test.php` | Checks of the distances, their limits, Activity, and the key |
 | `phone_tracker/campus_routes_migration.sql` | Routes table and pin placement columns |

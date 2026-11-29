@@ -475,6 +475,16 @@ data class WalkingRouteDto(
     val points: List<List<Double>> = emptyList(),
 )
 
+/**
+ * How far from the route line the arrow stays on it (Campus map › Routes in the Admin): within
+ * [snapMeters], up to [weakGpsMeters] with weak GPS or while the visitor walks along it. An
+ * older server sends nothing, and these defaults apply (RouteSnapper).
+ */
+data class RouteLineDto(
+    val snapMeters: Double = 15.0,
+    val weakGpsMeters: Double = 25.0,
+)
+
 /** The server's rules for confirming that a visitor left the campus. */
 data class ExitPolicyDto(
     val minimumAccuracyMeters: Double = 50.0,
@@ -502,6 +512,8 @@ data class CampusMapData(
     val arrivalDistanceMeters: Double = 3.0,
     /** ...from a reading at least this accurate. */
     val arrivalMaxAccuracyMeters: Double = 8.0,
+    /** Keeping the arrow on the route line: the Admin's two distances. */
+    val routeLine: RouteLineDto = RouteLineDto(),
     val serverTime: String? = null,
 )
 

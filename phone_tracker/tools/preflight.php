@@ -18,6 +18,7 @@ if (PHP_SAPI !== "cli") {
 
 require_once dirname(__DIR__) . "/runtime.php";
 require_once dirname(__DIR__) . "/mail_service.php";
+require_once dirname(__DIR__) . "/route_line_service.php";
 
 $failures = 0;
 $warnings = 0;
@@ -124,6 +125,13 @@ if ($mailProblem === null) {
 // Push notifications are optional (the app also checks for news while open).
 if (isatu_env("FIREBASE_SERVICE_ACCOUNT_JSON") === null && isatu_env("FIREBASE_SERVICE_ACCOUNT_FILE") === null && !is_file($mobileConfig)) {
     preflight_line("INFO", "Push notifications are not set up (optional; see DEPLOYMENT.md).");
+}
+
+// Satellite pictures in Campus Map, for putting routes on the real walkways, are optional too.
+if (route_satellite_key() === null) {
+    preflight_line("INFO", "Satellite pictures in Campus Map are off: set ISATU_ESRI_API_KEY (DEPLOYMENT.md).");
+} else {
+    preflight_line("OK", "Satellite pictures in Campus Map (ISATU_ESRI_API_KEY)");
 }
 
 // Folders the web server writes to.

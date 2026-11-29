@@ -482,7 +482,10 @@ paths:
         outside_confirmation_points, outside_confirmation_seconds, boundary_buffer_meters),
         arrival_distance_meters and arrival_max_accuracy_meters (GPS must place the visitor within that
         distance of the office pin, from readings at least that accurate, to confirm an arrival;
-        arrival_radius_meters repeats the distance for older app versions), and server_time.
+        arrival_radius_meters repeats the distance for older app versions), route_line (snap_meters and
+        weak_gps_meters, whole meters: the app draws the visitor's arrow on their route line while GPS puts
+        them within snap_meters of it, up to weak_gps_meters with weak GPS or while they walk along it; set by
+        the Admin in Campus Map > Routes, 15 and 25 by default; see VISITOR_NAVIGATION.md), and server_time.
         Each stop has appointment_id, office_code, label, location and description (from the Office
         Directory), latitude and longitude (the office pin; for an office with a recorded route but no
         pin, where its newest route ends; null when it has neither), location_source ("pin", "route",

@@ -18,8 +18,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** The latest GPS reading, and the steady position [PositionFilter] made of the readings so far. */
-data class LivePosition(val reading: Location, val steady: SteadyPosition?)
+/**
+ * The latest GPS reading, and the steady position [PositionFilter] made of the readings so far.
+ * [readingMillis] is the reading's own time on the clock that never jumps.
+ */
+data class LivePosition(val reading: Location, val steady: SteadyPosition?, val readingMillis: Long = 0L)
 
 /**
  * Second-by-second position for the map screen only, so the arrow moves smoothly and
@@ -76,16 +79,17 @@ class LiveLocation(context: Context) {
     }
 
     private fun publish(location: Location) {
+        val readingMillis = readingTimeMillis(location.elapsedRealtimeNanos, SystemClock.elapsedRealtime())
         val steady = filter.update(
             PositionReading(
                 point = GeoPoint(location.latitude, location.longitude),
                 accuracyMeters = if (location.hasAccuracy()) location.accuracy.toDouble() else null,
-                elapsedMillis = readingTimeMillis(location.elapsedRealtimeNanos, SystemClock.elapsedRealtime()),
+                elapsedMillis = readingMillis,
                 speedMetersPerSecond = if (location.hasSpeed()) location.speed.toDouble() else null,
             ),
         )
         _location.value = location
-        _position.value = LivePosition(location, steady)
+        _position.value = LivePosition(location, steady, readingMillis)
     }
 
     fun stop() {

@@ -436,6 +436,10 @@ function activity_describe(array $row): array
                 . (int) round((float) ($details["distance_meters"] ?? 0)) . " m)", "info"];
         case "campus.route_deleted":
             return ["Removed a walking route", "Removed the route \"" . ($details["name"] ?? "") . "\"", "warn"];
+        case "campus.route_line_changed":
+            return ["Changed how far visitors stay on the line", "Visitors' arrows now stay on their route line within "
+                . (int) ($details["snap_meters"] ?? 0) . " m, up to " . (int) ($details["weak_gps_meters"] ?? 0) . " m with weak GPS"
+                . " (was " . (int) ($details["from_snap_meters"] ?? 0) . " m and " . (int) ($details["from_weak_gps_meters"] ?? 0) . " m)", "info"];
         case "campus.directions_saved":
             return ["Updated directions inside a building", "Saved the directions to " . appointment_office_label((string) ($details["office_code"] ?? "")) . ": "
                 . (($details["where"] ?? "") !== "" ? $details["where"] . ", " : "") . (int) ($details["steps"] ?? 0) . " step(s), "

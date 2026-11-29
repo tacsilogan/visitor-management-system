@@ -36,7 +36,17 @@
         persistTimer: null,
         lastRecorderStatus: null,
         autoExpanded: false,
+        // "Keeping visitors on the line" (admin_route_line.php): the saved distances, the
+        // limits, and the numbers being changed (null when not changing them).
+        line: { snap_meters: 15, weak_gps_meters: 25 },
+        lineLimits: { snap_min: 5, snap_max: 30, weak_gps_max: 40, snap_default: 15, weak_gps_default: 25 },
+        lineDraft: null,
+        lineSaving: false,
+        showBand: true,
+        canEdit: false,
     };
+    /** Whether the band is shown around routes, remembered in this browser only. */
+    const BAND_CHOICE_KEY = "isatu.campusRouteBand";
 
     function el(id) {
         return document.getElementById(id);
@@ -157,6 +167,13 @@
             } else {
                 routes.unavailable = "";
                 routes.list = Array.isArray(data.routes) ? data.routes : [];
+                routes.canEdit = Boolean(data.can_edit);
+                if (data.route_line) {
+                    routes.line = { snap_meters: Number(data.route_line.snap_meters), weak_gps_meters: Number(data.route_line.weak_gps_meters) };
+                }
+                if (data.route_line_limits) {
+                    routes.lineLimits = Object.assign({}, routes.lineLimits, data.route_line_limits);
+                }
             }
         } catch (error) {
             routes.unavailable = "Routes could not be loaded. Check the connection and refresh the page.";
@@ -238,6 +255,191 @@
                 L.marker(route.points[0], { icon: startIcon(color), interactive: false, keyboard: false }).addTo(layer);
             }
         });
+        renderBand();
+    }
+
+    /* ---------- Keeping visitors on the line ---------- */
+
+    function rememberBand(on) {
+        try {
+            window.localStorage.setItem(BAND_CHOICE_KEY, on ? "1" : "0");
+        } catch (error) {
+            // Private browsing: the choice is just not remembered.
+        }
+    }
+
+    function rememberedBand() {
+        try {
+            return window.localStorage.getItem(BAND_CHOICE_KEY) !== "0";
+        } catch (error) {
+            return true;
+        }
+    }
+
+    /** The distances shown now: the ones being changed, or the saved ones. */
+    function lineShown() {
+        return routes.lineDraft || routes.line;
+    }
+
+    /** A line this many meters wide on the ground, in screen pixels at the map's zoom. */
+    function groundPixels(meters, latitude) {
+        const metersPerPixel = 40075016.686 * Math.cos(latitude * Math.PI / 180) / (256 * Math.pow(2, routes.map.getZoom()));
+        return meters / metersPerPixel;
+    }
+
+    /**
+     * The band around the selected route (or every route when none is selected): the snap
+     * distance, and fainter out to the weak-GPS distance. Only here in the Admin; visitors
+     * see the line alone.
+     */
+    function renderBand() {
+        if (!routes.layers || !routes.layers.band) {
+            return;
+        }
+        const layer = routes.layers.band;
+        layer.clearLayers();
+        const editing = Boolean(routes.lineDraft);
+        if (CampusSetup.mode() !== "routes" || routes.view !== "idle" || !(routes.showBand || editing)) {
+            return;
+        }
+        const shown = routes.list.filter(function (route) {
+            return Array.isArray(route.points) && route.points.length >= 2 && (!routes.selectedId || route.id === routes.selectedId);
+        });
+        if (!shown.length) {
+            return;
+        }
+        const values = lineShown();
+        const onPhoto = CampusSetup.satelliteOn();
+        shown.forEach(function (route) {
+            const latitude = route.points[0][0];
+            [[values.weak_gps_meters, onPhoto ? 0.22 : 0.08], [values.snap_meters, onPhoto ? 0.3 : 0.14]].forEach(function (band) {
+                L.polyline(route.points, {
+                    color: onPhoto ? "#93c5fd" : "#2563eb",
+                    weight: Math.max(2, 2 * groundPixels(band[0], latitude)),
+                    opacity: band[1],
+                    lineCap: "round",
+                    lineJoin: "round",
+                    interactive: false,
+                }).addTo(layer);
+            });
+        });
+    }
+
+    function lineWarning(values) {
+        if (values.snap_meters < 10) {
+            return "Under 10 m, the arrow often leaves the line beside buildings, where GPS is often 10 to 30 m off, and visitors are told to go back to a path they are on.";
+        }
+        if (values.snap_meters > 25) {
+            return "Over 25 m, a visitor on another walkway nearby is still shown on this line, and a wrong turn shows later.";
+        }
+        if (values.weak_gps_meters > 35) {
+            return "Over 35 m with weak GPS, a wrong turn beside a building may show late.";
+        }
+        return "";
+    }
+
+    function renderLine() {
+        const card = el("campusLineCard");
+        card.hidden = !routes.loaded || Boolean(routes.unavailable);
+        if (card.hidden) {
+            return;
+        }
+        const editing = Boolean(routes.lineDraft);
+        el("campusLineView").hidden = editing;
+        el("campusLineEdit").hidden = !editing;
+        el("campusLineSnap").textContent = routes.line.snap_meters + " m";
+        el("campusLineWeak").textContent = routes.line.weak_gps_meters + " m";
+        el("campusLineShow").checked = routes.showBand;
+        el("campusLineChangeBtn").hidden = !routes.canEdit;
+        if (editing) {
+            const limits = routes.lineLimits;
+            const values = routes.lineDraft;
+            [["Snap", "snap_meters", limits.snap_min, limits.snap_max], ["Weak", "weak_gps_meters", limits.snap_min, limits.weak_gps_max]].forEach(function (field) {
+                [el("campusLine" + field[0] + "Number"), el("campusLine" + field[0] + "Range")].forEach(function (input) {
+                    input.min = String(field[2]);
+                    input.max = String(field[3]);
+                    if (document.activeElement !== input || input.type === "range") {
+                        input.value = String(values[field[1]]);
+                    }
+                });
+            });
+            el("campusLineSnapHint").textContent = "Each side of the line, " + limits.snap_min + " to " + limits.snap_max + " m.";
+            el("campusLineWeakHint").textContent = "When the phone says its GPS is weak, and while the visitor walks along the line. At most " + limits.weak_gps_max + " m.";
+            el("campusLineResetBtn").textContent = "Use the recommended " + limits.snap_default + " m and " + limits.weak_gps_default + " m";
+            const warning = lineWarning(values);
+            el("campusLineWarning").textContent = warning;
+            el("campusLineWarning").hidden = !warning;
+            el("campusLineSaveBtn").disabled = routes.lineSaving;
+        }
+    }
+
+    /** Takes a typed or slid number; the other distance moves along to stay in order. */
+    function setLineValue(which, text) {
+        if (!routes.lineDraft) {
+            return;
+        }
+        const value = Math.round(Number(text));
+        if (!Number.isFinite(value) || String(text).trim() === "") {
+            return;
+        }
+        const limits = routes.lineLimits;
+        const draft = routes.lineDraft;
+        if (which === "snap") {
+            draft.snap_meters = Math.min(limits.snap_max, Math.max(limits.snap_min, value));
+            draft.weak_gps_meters = Math.max(draft.weak_gps_meters, draft.snap_meters);
+        } else {
+            draft.weak_gps_meters = Math.min(limits.weak_gps_max, Math.max(limits.snap_min, value));
+            draft.snap_meters = Math.min(draft.snap_meters, draft.weak_gps_meters);
+        }
+        renderLine();
+        renderBand();
+    }
+
+    function openLineEditor(open) {
+        routes.lineDraft = open ? Object.assign({}, routes.line) : null;
+        el("campusLineSaved").hidden = true;
+        renderLine();
+        renderBand();
+    }
+
+    async function saveLine() {
+        if (!routes.lineDraft || routes.lineSaving) {
+            return;
+        }
+        routes.lineSaving = true;
+        renderLine();
+        try {
+            const response = await fetch("admin_route_line.php", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(routes.lineDraft),
+            });
+            const data = await response.json();
+            if (!data || !data.success) {
+                message((data && data.message) || "The distances could not be saved.", true);
+                return;
+            }
+            routes.line = { snap_meters: Number(data.route_line.snap_meters), weak_gps_meters: Number(data.route_line.weak_gps_meters) };
+            routes.lineDraft = null;
+            message("");
+            el("campusLineSaved").textContent = data.message;
+            el("campusLineSaved").hidden = false;
+        } catch (error) {
+            message("Could not reach the server. Check the connection and try again.", true);
+        } finally {
+            routes.lineSaving = false;
+            renderLine();
+            renderBand();
+        }
+    }
+
+    /** While drawing a route: point to Satellite, when the server has Esri's key. */
+    function renderSatelliteTip() {
+        const tip = el("campusSatelliteTip");
+        if (tip) {
+            tip.hidden = !CampusSetup.satelliteAvailable();
+        }
     }
 
     /* ---------- Panel ---------- */
@@ -271,6 +473,7 @@
                 routes.map.invalidateSize({ pan: false });
             });
         }
+        renderSatelliteTip();
         renderSaved();
     }
 
@@ -405,6 +608,7 @@
         fillOfficeSelect();
         renderCoverage();
         renderList();
+        renderLine();
         renderSaved();
     }
 
@@ -1105,10 +1309,15 @@
 
     function setup(map) {
         routes.map = map;
+        routes.showBand = rememberedBand();
         routes.layers = {
+            // Added first, so the band lies under the routes.
+            band: L.layerGroup().addTo(map),
             saved: L.layerGroup().addTo(map),
             work: L.layerGroup().addTo(map),
         };
+        // The band is drawn in meters on the ground, so its width follows the zoom.
+        map.on("zoomend", renderBand);
         map.on("click", onMapClick);
         // While recording, the map follows the walker unless the admin moves it by hand.
         map.on("dragstart", function () {
@@ -1189,6 +1398,33 @@
     el("campusReviewAdjustBtn").addEventListener("click", adjustReview);
     el("campusReviewSaveBtn").addEventListener("click", saveReview);
     el("campusReviewDiscardBtn").addEventListener("click", discardReview);
+    el("campusLineShow").addEventListener("change", function () {
+        routes.showBand = el("campusLineShow").checked;
+        rememberBand(routes.showBand);
+        renderBand();
+    });
+    el("campusLineChangeBtn").addEventListener("click", function () { openLineEditor(true); });
+    el("campusLineCancelBtn").addEventListener("click", function () { openLineEditor(false); });
+    el("campusLineSaveBtn").addEventListener("click", saveLine);
+    el("campusLineResetBtn").addEventListener("click", function () {
+        if (routes.lineDraft) {
+            routes.lineDraft = { snap_meters: Number(routes.lineLimits.snap_default), weak_gps_meters: Number(routes.lineLimits.weak_gps_default) };
+            renderLine();
+            renderBand();
+        }
+    });
+    ["Number", "Range"].forEach(function (kind) {
+        el("campusLineSnap" + kind).addEventListener("input", function (event) { setLineValue("snap", event.target.value); });
+        el("campusLineWeak" + kind).addEventListener("input", function (event) { setLineValue("weak", event.target.value); });
+    });
+    // A typed number that was out of range shows its corrected value once the field is left.
+    ["campusLineSnapNumber", "campusLineWeakNumber"].forEach(function (id) {
+        el(id).addEventListener("change", renderLine);
+    });
+    document.addEventListener("campus-setup:base", function () {
+        renderBand();
+        renderSatelliteTip();
+    });
     document.addEventListener("campus-setup:mode", onModeChange);
     document.addEventListener("campus-setup:changed", function () {
         if (!routes.loaded) {

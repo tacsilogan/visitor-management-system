@@ -5,6 +5,7 @@ require_once __DIR__ . "/_appointments.php";
 require_once dirname(__DIR__, 2) . "/presence_service.php";
 require_once dirname(__DIR__, 2) . "/arrival_service.php";
 require_once dirname(__DIR__, 2) . "/office_directions_service.php";
+require_once dirname(__DIR__, 2) . "/route_line_service.php";
 
 // The visitor app's campus map and walking guidance (VISITOR_NAVIGATION.md): the campus
 // boundary and gates, where the visitor is going, and the rules the server uses to confirm
@@ -155,5 +156,9 @@ api_success([
     "arrival_max_accuracy_meters" => ARRIVAL_MAX_ACCURACY_METERS,
     // Older app versions read this name; it now carries the same strict distance.
     "arrival_radius_meters" => $arrivalDistance,
+    // On the route line (from app 0.14.0): the arrow is drawn on the visitor's route while GPS
+    // puts them within snap_meters of it, up to weak_gps_meters with weak GPS or while they
+    // walk along it. Set by the Admin in Campus map › Routes; older apps ignore it.
+    "route_line" => route_line_settings($conn),
     "server_time" => date("Y-m-d H:i:s"),
 ]);

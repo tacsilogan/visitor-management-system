@@ -124,6 +124,7 @@ import ph.edu.isatu.visitor.data.AppointmentDto
 import ph.edu.isatu.visitor.data.CampusGateDto
 import ph.edu.isatu.visitor.data.CampusMapData
 import ph.edu.isatu.visitor.data.CampusStopDto
+import ph.edu.isatu.visitor.data.RouteLineDto
 import ph.edu.isatu.visitor.data.TrackingData
 import ph.edu.isatu.visitor.data.WalkingRouteDto
 import ph.edu.isatu.visitor.navigation.CampusArea
@@ -146,7 +147,8 @@ import ph.edu.isatu.visitor.navigation.OfficeDirections
 import ph.edu.isatu.visitor.navigation.VisitScreen
 import ph.edu.isatu.visitor.navigation.mustLeaveBuilding
 import ph.edu.isatu.visitor.navigation.toDirections
-import ph.edu.isatu.visitor.navigation.PathFollower
+import ph.edu.isatu.visitor.navigation.LineHeading
+import ph.edu.isatu.visitor.navigation.LockedRoute
 import ph.edu.isatu.visitor.navigation.PositionQuality
 import ph.edu.isatu.visitor.navigation.RouteGuidance
 import ph.edu.isatu.visitor.navigation.SteadyPosition
@@ -385,33 +387,79 @@ fun TrackingMapScreen(
         val stopId = arrival.target.appointmentId ?: return
         onArrival(stopId, if (arrival.method == ArrivalMethod.GPS) "gps" else "visitor", arrival.distanceMeters, arrival.accuracyMeters)
     }
-    // The way to walk along the recorded walkways, planned again from every new position.
+    // The way to walk along the recorded walkways: planned once and kept, with the arrow kept on
+    // its line (LockedRoute, RouteSnapper). Planned again for another place, other routes, or
+    // after the visitor has been clearly off the line for a while.
     var walkingPath by remember { mutableStateOf<WalkingPath?>(null) }
-    // Where the arrow is drawn: on the blue line while the visitor is following it.
+    var lockedRoute by remember(visit.trackingAppointmentId) { mutableStateOf<LockedRoute?>(null) }
+    // The Admin's two distances for keeping the arrow on the line (Campus map › Routes).
+    val routeLineSettings = campusMap?.routeLine ?: RouteLineDto()
+    val lineHeading = remember(visit.trackingAppointmentId) { LineHeading() }
+    var lastAlong by remember { mutableStateOf<Double?>(null) }
+    // Where the arrow is drawn: on the blue line while the visitor is on it.
     var shownPoint by remember { mutableStateOf<GeoPoint?>(null) }
     // The arrow for the map: the latest reading, moved to where the arrow is drawn. It only
     // changes with a reading that was used, so the arrow greys out when none comes for a while.
     var shownLocation by remember { mutableStateOf<Location?>(null) }
     var shownAt by remember { mutableLongStateOf(Long.MIN_VALUE) }
-    val follower = remember(visit.trackingAppointmentId) { PathFollower() }
-    LaunchedEffect(live, target, campusArea, unit, arrivalRule, planner, mapHidden) {
+    // Walking along the line, the map turns with it; the corners just passed, for the arrow to glide through.
+    var lineBearing by remember { mutableStateOf<Float?>(null) }
+    var glideThrough by remember { mutableStateOf<List<Location>>(emptyList()) }
+    LaunchedEffect(live, target, campusArea, unit, arrivalRule, planner, mapHidden, routeLineSettings) {
         // Inside a building GPS would only give wrong directions, so it waits for the map's return.
         if (mapHidden) return@LaunchedEffect
-        val raw = live?.reading
+        val current = live
+        val raw = current?.reading
         val reading = raw?.toFix()
-        val here = live?.steady
+        val here = current?.steady
         val goal = target?.point
-        val planned = if (here != null && goal != null) planner.plan(here.point, goal, walkingPath, target?.officeCode) else null
-        val onPath = here != null && follower.follows(planned, here.accuracyMeters, here.elapsedMillis)
-        val path = if (onPath) planned?.onWalkway() else planned
+        var locked = lockedRoute
+        if (locked != null && (goal == null || locked.target != goal || locked.planner !== planner || locked.needsNewPlan)) {
+            locked = null
+            lastAlong = null
+        }
+        var plan: WalkingPath? = null
+        if (locked == null && here != null && goal != null) {
+            plan = planner.plan(here.point, goal, walkingPath, target?.officeCode)
+            locked = LockedRoute.of(plan, planner, routeLineSettings.snapMeters, routeLineSettings.weakGpsMeters)
+        }
+        locked?.snapper?.use(routeLineSettings.snapMeters, routeLineSettings.weakGpsMeters)
+        lockedRoute = locked
+        val state = if (locked != null && here != null && current != null) {
+            locked.update(here, reading?.speedMetersPerSecond, reading?.courseDegrees, current.readingMillis)
+        } else {
+            null
+        }
+        // Without a line to keep (no walkway near, or already there): the plan as it is, or the pointer.
+        val path = if (locked != null && state != null && here != null) locked.path(state, here.point) else plan
         walkingPath = path
-        val point = if (onPath && path != null) path.points.first() else here?.point
+        val onLine = state?.onLine == true
+        val point = if (state != null && onLine) state.point else here?.point
+        val alongLine = lineHeading.update(state, here?.still == true)?.toFloat()
+        lineBearing = alongLine
+        val previousAlong = lastAlong
+        glideThrough = if (state != null && onLine && previousAlong != null && locked != null && raw != null) {
+            locked.pointsBetween(previousAlong, state.alongMeters).map { corner ->
+                Location(raw).apply {
+                    latitude = corner.latitude
+                    longitude = corner.longitude
+                    if (alongLine != null) bearing = alongLine
+                }
+            }
+        } else {
+            emptyList()
+        }
+        lastAlong = if (state != null && onLine) state.alongMeters else null
         if (point == null || raw == null || here == null) {
             shownLocation = null
-        } else if (shownLocation == null || point != shownPoint || here.elapsedMillis != shownAt) {
+        } else if (shownLocation == null || point != shownPoint || here.elapsedMillis != shownAt ||
+            (alongLine != null && shownLocation?.bearing != alongLine)
+        ) {
             shownLocation = Location(raw).apply {
                 latitude = point.latitude
                 longitude = point.longitude
+                // Walking along the line, the arrow and the map point along it.
+                if (alongLine != null) bearing = alongLine
             }
             shownAt = here.elapsedMillis
         }
@@ -656,6 +704,8 @@ fun TrackingMapScreen(
                         onOfflineChanged = { mapOffline = it },
                         modifier = Modifier.fillMaxSize(),
                         route = routeLine,
+                        lineBearing = lineBearing,
+                        glideThrough = glideThrough,
                     )
                     // Keeps the white status bar icons readable over the map.
                     Box(

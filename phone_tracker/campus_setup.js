@@ -29,8 +29,18 @@
         campus: null,
         sampler: null,
         expand: null,
+        // Satellite pictures (route_line_service.php): null until the server sends Esri's key.
+        satellite: null,
+        satelliteLayer: null,
+        satelliteOn: false,
+        satelliteLoaded: false,
+        satelliteErrors: 0,
     };
     const readyCallbacks = [];
+    /** The admin's last choice of Map or Satellite, kept in this browser only. */
+    const BASE_CHOICE_KEY = "isatu.campusMapBase";
+    /** Pictures that fail in a row before the switch goes back to Map (a wrong or expired key). */
+    const SATELLITE_MAX_ERRORS = 4;
 
     function element(id) {
         return document.getElementById(id);
@@ -432,6 +442,126 @@
         render();
     }
 
+    /* ---------- Map or Satellite ---------- */
+
+    function rememberBase(choice) {
+        try {
+            window.localStorage.setItem(BASE_CHOICE_KEY, choice);
+        } catch (error) {
+            // Private browsing: the choice is just not remembered.
+        }
+    }
+
+    function rememberedBase() {
+        try {
+            return window.localStorage.getItem(BASE_CHOICE_KEY) || "map";
+        } catch (error) {
+            return "map";
+        }
+    }
+
+    /** Esri's credit for the pictures: "Powered by Esri", then the sources the service names. */
+    function satelliteCredit(sources) {
+        return 'Powered by <a href="https://www.esri.com" target="_blank" rel="noopener">Esri</a> | ' + String(sources)
+            .replace(/[&<>"]/g, function (character) {
+                return { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[character];
+            });
+    }
+
+    function satelliteLayer() {
+        if (state.satelliteLayer) {
+            return state.satelliteLayer;
+        }
+        const config = state.satellite;
+        // Between the street map (tilePane) and the boundary, pins, and routes (overlayPane).
+        if (!state.map.getPane("campusSatellite")) {
+            state.map.createPane("campusSatellite").style.zIndex = "250";
+        }
+        const layer = L.tileLayer(config.tile_url, {
+            pane: "campusSatellite",
+            maxNativeZoom: Number(config.max_native_zoom) || 18,
+            maxZoom: state.map.getMaxZoom(),
+            attribution: satelliteCredit(config.attribution),
+        });
+        layer.on("tileload", function () {
+            state.satelliteLoaded = true;
+            state.satelliteErrors = 0;
+        });
+        layer.on("tileerror", function () {
+            state.satelliteErrors += 1;
+            if (!state.satelliteLoaded && state.satelliteErrors >= SATELLITE_MAX_ERRORS && state.satelliteOn) {
+                showSatellite(false, false);
+                showMessage("The satellite pictures could not load. Esri's key may be wrong or expired (DEPLOYMENT.md, ISATU_ESRI_API_KEY).", true);
+            }
+        });
+        // The sources change over time (the service names them), so ask for the current ones.
+        fetch(config.service_url + "?f=json&token=" + encodeURIComponent(config.token), { cache: "no-store" })
+            .then(function (response) { return response.json(); })
+            .then(function (data) {
+                if (data && typeof data.copyrightText === "string" && data.copyrightText.trim() && state.map.attributionControl) {
+                    state.map.attributionControl.removeAttribution(layer.getAttribution());
+                    layer.options.attribution = satelliteCredit(data.copyrightText.trim());
+                    if (state.map.hasLayer(layer)) {
+                        state.map.attributionControl.addAttribution(layer.getAttribution());
+                    }
+                }
+            })
+            .catch(function () {
+                // Keep the credit the server sent.
+            });
+        state.satelliteLayer = layer;
+        return layer;
+    }
+
+    function showSatellite(on, remember) {
+        if (!state.satellite || !state.map) {
+            return;
+        }
+        state.satelliteOn = Boolean(on);
+        if (on) {
+            state.satelliteErrors = 0;
+            satelliteLayer().addTo(state.map);
+        } else if (state.satelliteLayer && state.map.hasLayer(state.satelliteLayer)) {
+            state.map.removeLayer(state.satelliteLayer);
+        }
+        document.querySelectorAll(".campus-map-type [data-base]").forEach(function (button) {
+            const active = (button.getAttribute("data-base") === "satellite") === state.satelliteOn;
+            button.classList.toggle("is-on", active);
+            button.setAttribute("aria-pressed", String(active));
+        });
+        if (remember !== false) {
+            rememberBase(state.satelliteOn ? "satellite" : "map");
+        }
+        document.dispatchEvent(new CustomEvent("campus-setup:base", { detail: { satellite: state.satelliteOn } }));
+    }
+
+    /** Adds Map / Satellite to the map once the server has sent Esri's key; nothing without it. */
+    function setUpSatellite(config) {
+        state.satellite = config && config.tile_url ? config : null;
+        if (!state.satellite || state.map.campusTypeControl) {
+            return;
+        }
+        const control = L.control({ position: "topright" });
+        control.onAdd = function () {
+            const box = L.DomUtil.create("div", "campus-map-type");
+            box.setAttribute("role", "group");
+            box.setAttribute("aria-label", "Map or satellite pictures");
+            box.innerHTML = '<button type="button" data-base="map" aria-pressed="true">Map</button>'
+                + '<button type="button" data-base="satellite" aria-pressed="false">Satellite</button>';
+            L.DomEvent.disableClickPropagation(box);
+            box.querySelectorAll("[data-base]").forEach(function (button) {
+                button.addEventListener("click", function () {
+                    showSatellite(button.getAttribute("data-base") === "satellite");
+                    showMessage("");
+                });
+            });
+            return box;
+        };
+        control.addTo(state.map);
+        state.map.campusTypeControl = control;
+        showSatellite(rememberedBase() === "satellite", false);
+    }
+
     async function initialize() {
         if (state.map) {
             state.map.invalidateSize();
@@ -453,6 +583,7 @@
         const campus = await CampusMap.load();
         state.loaded = true;
         applyCampus(campus);
+        setUpSatellite(campus && campus.satellite);
         const bounds = CampusMap.boundaryBounds(campus);
         if (bounds) {
             state.map.fitBounds(bounds, { padding: [30, 30] });
@@ -554,6 +685,9 @@
         },
         map: function () { return state.map; },
         mode: function () { return state.mode; },
+        /** Whether Satellite can be chosen (Esri's key is set), and whether it is on now. */
+        satelliteAvailable: function () { return Boolean(state.satellite); },
+        satelliteOn: function () { return state.satelliteOn; },
         officeNames: function () { return Object.assign({}, officeNames); },
         officePins: function () {
             const pins = {};

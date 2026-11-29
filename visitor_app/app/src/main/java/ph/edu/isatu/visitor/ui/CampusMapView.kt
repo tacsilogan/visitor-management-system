@@ -110,6 +110,11 @@ data class MapCommandRequest(val id: Int, val command: MapCommand)
  * visitor through [onFollowDismissed]. If the map tiles can't load (no connection), it
  * switches to a plain background, keeps every overlay working, and reports it through
  * [onOfflineChanged].
+ *
+ * While the visitor walks along their route line, [lineBearing] is the line's direction: the
+ * map and the arrow turn with the line instead of the compass, which goes wrong beside concrete
+ * and steel. [glideThrough] are the line's corners passed since the last position, so the
+ * arrow moves along the line around them instead of cutting across.
  */
 @Composable
 fun CampusMap(
@@ -126,6 +131,8 @@ fun CampusMap(
     onOfflineChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     route: RouteLine? = null,
+    lineBearing: Float? = null,
+    glideThrough: List<Location> = emptyList(),
 ) {
     val context = LocalContext.current
     val mapView = remember {
@@ -258,20 +265,32 @@ fun CampusMap(
         val component = map?.locationComponent ?: return@LaunchedEffect
         val fix = location ?: return@LaunchedEffect
         if (style != null && component.isLocationComponentActivated && component.isLocationComponentEnabled) {
-            component.forceLocationUpdate(fix)
+            // Through the corners passed, the arrow follows the line rather than cutting across.
+            if (glideThrough.isEmpty()) component.forceLocationUpdate(fix) else component.forceLocationUpdate(glideThrough + fix, false)
         }
     }
 
+    // Walking along the line, the map and the arrow turn with it (the position's direction);
+    // otherwise with the compass.
+    val lineMode = lineBearing != null
+    fun trackingMode() = if (lineMode || !headingSensor.available) CameraMode.TRACKING_GPS else CameraMode.TRACKING_COMPASS
     LaunchedEffect(style, following, location != null) {
         val component = map?.locationComponent ?: return@LaunchedEffect
         if (style == null || !component.isLocationComponentActivated || !component.isLocationComponentEnabled) return@LaunchedEffect
         if (following) {
             if (location == null) return@LaunchedEffect
-            component.setCameraMode(if (headingSensor.available) CameraMode.TRACKING_COMPASS else CameraMode.TRACKING_GPS)
+            component.setCameraMode(trackingMode())
             component.zoomWhileTracking(FOLLOW_ZOOM, CAMERA_ANIMATION_MILLIS.toLong())
         } else if (component.cameraMode != CameraMode.NONE) {
             component.setCameraMode(CameraMode.NONE)
         }
+    }
+    LaunchedEffect(style, lineMode) {
+        val component = map?.locationComponent ?: return@LaunchedEffect
+        if (style == null || !component.isLocationComponentActivated || !component.isLocationComponentEnabled) return@LaunchedEffect
+        component.setRenderMode(if (lineMode) RenderMode.GPS else RenderMode.COMPASS)
+        // Only while following: a visitor who moved the map keeps it where they put it.
+        if (component.cameraMode != CameraMode.NONE) component.setCameraMode(trackingMode())
     }
 
     LaunchedEffect(map, style, topPaddingPx, bottomPaddingPx) {

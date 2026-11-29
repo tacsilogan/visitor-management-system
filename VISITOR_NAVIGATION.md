@@ -21,8 +21,9 @@ The **Campus visit** screen opens by itself when the pass is scanned at the gate
   mistaken for the arrival area.
 - **Blue route line:** the way to walk, along the walking routes administrators recorded in
   Campus Map → Routes (`CAMPUS_ROUTES.md`), with arrows toward the office. It goes around
-  buildings, not through them, and is planned again from every new steadied position. The short
-  straight legs from the visitor onto the route and from the route to the office are dotted.
+  buildings, not through them. It is planned once and kept for the walk (see **On the route
+  line** below), so a GPS jump beside a building never moves it. The short straight legs from
+  the visitor onto the route and from the route to the office are dotted.
   See **Walking routes** below.
 - **Dotted line:** where no recorded route leads (none passes within 40 m of the visitor or
   30 m of the office), a dotted line points straight from the visitor to the office. It is a
@@ -56,15 +57,55 @@ as they come (`navigation/PositionFilter.kt`):
   While the phone reports walking speed the arrow stays within about 4 m of the visitor.
 - Standing still, the arrow settles on the average of the readings and then does not move;
   it lets go as soon as the visitor walks on.
-- Along a recorded route, a visitor whom GPS places within 10 m of it twice in a row is drawn
-  on the blue line, and distances and turns are measured along the line
-  (`navigation/PathFollower.kt`). The arrow leaves the line after 3 readings more than 12 m
-  from it (more with a rough reading, never more than 20 m), within 10 m of the office, and
-  past the end of the route.
+- Along a recorded route, the arrow is drawn on the blue line while the visitor is on it, and
+  distances and turns are measured along the line: see **On the route line** below.
 - Arrival at a gate is still judged from the readings themselves, never from the steadied position
   or the line (see the table below), and "GPS ±4 m" is always the phone's own figure.
 
 The background uploads to Security are steadied the same way (`LIVE_MONITORING.md`).
+
+## On the route line
+
+From app 0.14.0 (`navigation/RouteSnapper.kt`, `navigation/LockedRoute.kt`). Beside a building,
+GPS is often 10 to 30 m off for many seconds, and a reading pushed toward the inside of a corner
+lies nearer the next leg than the one being walked. Putting the arrow on the line's nearest point
+would make it leave the line there, or jump around the corner. So:
+
+- **One line for the walk.** The way is planned once, when directions start, and kept. It is
+  planned again only for another place (the next stop, **Guide me out**), when the routes change
+  on the server, or when the visitor has been off the line for 15 seconds, farther than the
+  weak-GPS distance, with GPS good to 20 m.
+- **On the line** once the steady position is within the **snap distance** of it twice in a row,
+  and the visitor is not walking away from it.
+- **How far along.** The arrow sits where the visitor is along the line. While the phone's own
+  course is within 40° of the line's direction, its walking speed moves the arrow along, and
+  each reading corrects it by 3 m at most, less the rougher it is. A reading is only looked for
+  from 10 m behind to 6 m ahead of where the arrow should be by then, so a jump never moves the
+  arrow around a corner or back. Without a usable speed, GPS alone moves it: forward no faster
+  than walking, back by 1 m only. Standing still, it stays put; walking back, it moves back.
+- **Off the line** after 3 readings in a row outside the band. The band is the snap distance, or
+  the phone's own GPS error when that is bigger, up to the **weak-GPS distance**; while the
+  visitor walks along the line it is the weak-GPS distance. Walking away across the line (60° or
+  more from its direction), past half the band and farther each reading, counts too, so a real
+  wrong turn shows sooner. Off the line, the arrow is where GPS puts the visitor, with the dotted
+  line back to the route, and the voice works as below.
+- **The map** turns with the line instead of the compass (which goes wrong beside concrete and
+  steel) once the visitor walks along it for 2 readings. Standing still or off the line, the
+  compass again; walking but not along it (at a corner), after 4 readings. Between readings the
+  arrow glides along the line around its corners.
+- **The two distances** are the Admin's, in Campus map › Routes › **Keeping visitors on the
+  line** (`CAMPUS_ROUTES.md`): the snap distance, 5 to 30 m (15 m by default), and the weak-GPS
+  distance, from the snap distance up to 40 m (25 m by default). The server sends them with the
+  campus map as `route_line`; a change reaches visitors within a minute, with no app update.
+  Visitors never see the band, only the line.
+- Security's live map and the background uploads keep the steadied GPS position, never the
+  arrow on the line. Arrivals are judged as before.
+
+How it behaves was checked on simulated walks before it was built: the route-snapping mockup's
+playback, whose three walks the unit tests replay (`RouteSnapperTest`, `SimWalks`). Walking past
+buildings, the arrow left the line for 1 second in 7 of 8 walks (10 seconds in one, where GPS
+stayed more than 25 m off), against 24 to 59 seconds with the rules of app 0.13.0, and "Turn left
+now" came 6 to 8 m before the corner every time.
 
 ## Walking routes
 
@@ -144,7 +185,7 @@ Along a recorded route, these replace the distance prompts above:
 | 200 m, 100 m, 50 m left (when no turn is near) | "100 meters to IT Department." |
 | 25 m left, at an office | The building and the description, as in the table above |
 | 25 m left, at a gate, no turn before it | "Main Gate is just ahead." |
-| More than 20 m off the route (3 readings in a row) | "You're off the path. The path is 25 meters to your right." |
+| Off the line (see **On the route line**) and more than 20 m from it, 3 readings in a row | "You're off the path. The path is 25 meters to your right." |
 | Back within 10 m of it | "You're back on the path." |
 | Walking back along it (25 m farther than the closest point) | "You're going the wrong way. Turn around and follow the blue line." |
 
@@ -192,7 +233,9 @@ In **Campus Map**: the boundary, a pin for each department **at its entrance**, 
 checked in). **Pin at my location** places a pin from where the administrator stands, which
 is more accurate than clicking the map. In **Routes**, record a walking route from each gate
 to each department (`CAMPUS_ROUTES.md`); the app picks them up the next time it loads the
-campus map, with no app update. In **User Management → Department Directory**, each
+campus map, with no app update. Visitors' arrows are put on these lines, so check each one runs
+where people really walk (with **Satellite**, once Esri's key is set), and set how far from the
+line the arrow stays on it under **Keeping visitors on the line**. In **User Management → Department Directory**, each
 department's **location** is shown, until **Campus Map > Inside** sets its building, floor and
 room (`INDOOR_DIRECTIONS.md`). Office accounts receive arrival notifications, so each office
 needs an active Office Personnel account.
@@ -226,7 +269,8 @@ The last campus map is kept on the phone for short losses of connection.
 | `visitor_app/.../navigation/HeadingSensor.kt` | Compass |
 | `visitor_app/.../navigation/LiveLocation.kt` | Second-by-second position for the screen |
 | `visitor_app/.../navigation/PositionFilter.kt` | Steadies GPS readings: leaves out jumps and weak readings, holds still when standing |
-| `visitor_app/.../navigation/PathFollower.kt` | When the arrow is drawn on the blue line |
+| `visitor_app/.../navigation/RouteSnapper.kt` | Keeps the arrow on the route line: how far along it, on it or off it |
+| `visitor_app/.../navigation/LockedRoute.kt` | The way to walk, planned once and kept; when the map turns with the line |
 | `visitor_app/.../navigation/VoiceGuide.kt` | Text-to-speech |
 | `phone_tracker/api/v1/campus_map.php` | Boundary, gates, stops with locations and arrivals, walking routes, rules |
 | `phone_tracker/api/v1/arrival.php`, `phone_tracker/arrival_service.php` | Recording an arrival |
@@ -240,8 +284,9 @@ The last campus map is kept on the phone for short losses of connection.
    HTTPS, on a phone) or draw one on the map.
 3. Book a walk-in for that office in the app and have Security scan the pass.
 4. At the gate, the blue line follows the recorded route. Walk it: "In 25 meters, turn
-   left", then "Turn left now" at each corner, and "just ahead" near the office. Step 25 m
-   off it to hear "You're off the path", and back to hear "You're back on the path".
+   left", then "Turn left now" at each corner, and "just ahead" near the office. Beside the
+   buildings the arrow should stay on the line and the map turn with it. Walk 25 m away from it,
+   across it, to hear "You're off the path", and back to hear "You're back on the path".
 5. Within 25 m of the pin the question opens, and only **Yes, I'm here** records the arrival
    (`INDOOR_DIRECTIONS.md`). An office without a route gets the dotted pointer and the distance
    prompts (100 and 50 m) on the way.
@@ -253,4 +298,4 @@ The last campus map is kept on the phone for short losses of connection.
    and "Welcome back" when you return.
 
 Unit tests: `.\gradlew.bat testDebugUnitTest` (GeoMathTest, GuidanceEngineTest,
-RouteGuidanceTest, WalkwayPlannerTest, ApiModelTest).
+RouteGuidanceTest, WalkwayPlannerTest, RouteSnapperTest, LockedRouteTest, ApiModelTest).

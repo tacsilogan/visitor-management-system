@@ -7,7 +7,7 @@
     <title>ISATU Admin Dashboard</title>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
     <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.css">
-    <link rel="stylesheet" href="style.css?v=20261128-1">
+    <link rel="stylesheet" href="style.css?v=20261128-2">
 </head>
 <!-- The Admin dashboard (2026-11-22): the same menu and look as the Office Personnel and Security
      pages (style.css "ofc-" parts), with the admin's own parts ("adm-"). admin.js runs it. -->
@@ -394,6 +394,44 @@
                                 </div>
                                 <p class="campus-setup-help">To record: stand at the gate or guard house with your phone, press Record by walking, and walk the way a visitor should go, through doors and around buildings. Press I've arrived at the department's entrance. Drawing on the map is for corrections, or when walking is not possible.</p>
                                 <div class="campus-route-list" id="campusRouteList"></div>
+
+                                <!-- How far from its line a visitor's arrow stays on it (admin_route_line.php). -->
+                                <section class="campus-line-card" id="campusLineCard" aria-labelledby="campusLineTitle" hidden>
+                                    <h3 id="campusLineTitle">Keeping visitors on the line</h3>
+                                    <div id="campusLineView">
+                                        <p>A visitor's arrow is drawn on their route line while GPS puts them within:</p>
+                                        <dl class="campus-line-values">
+                                            <div><dt id="campusLineSnap">15 m</dt><dd>each side of the line</dd></div>
+                                            <div><dt id="campusLineWeak">25 m</dt><dd>when their phone says GPS is weak, or while they walk along the line</dd></div>
+                                        </dl>
+                                        <label class="campus-route-toggle" for="campusLineShow">
+                                            <input id="campusLineShow" type="checkbox">
+                                            <span>Show the band on the map</span>
+                                        </label>
+                                        <p class="campus-line-saved" id="campusLineSaved" role="status" hidden></p>
+                                        <button class="admin-cancel-button campus-route-wide" id="campusLineChangeBtn" type="button">Change distances</button>
+                                        <p class="campus-setup-help campus-line-note">The same for every route. Visitors get a change within a minute, with no app update. Visitors see only the line, never the band.</p>
+                                    </div>
+                                    <div id="campusLineEdit" hidden>
+                                        <div class="campus-line-field">
+                                            <label class="campus-line-field-head" for="campusLineSnapNumber"><span>Snap distance</span><span class="campus-line-number"><input id="campusLineSnapNumber" type="number" min="5" max="30" step="1" inputmode="numeric"> m</span></label>
+                                            <input id="campusLineSnapRange" type="range" min="5" max="30" step="1" aria-label="Snap distance">
+                                            <small id="campusLineSnapHint">Each side of the line, 5 to 30 m.</small>
+                                        </div>
+                                        <div class="campus-line-field">
+                                            <label class="campus-line-field-head" for="campusLineWeakNumber"><span>With weak GPS, up to</span><span class="campus-line-number"><input id="campusLineWeakNumber" type="number" min="5" max="40" step="1" inputmode="numeric"> m</span></label>
+                                            <input id="campusLineWeakRange" type="range" min="5" max="40" step="1" aria-label="With weak GPS, up to">
+                                            <small id="campusLineWeakHint">When the phone says its GPS is weak, and while the visitor walks along the line. At most 40 m.</small>
+                                        </div>
+                                        <p class="campus-line-warning" id="campusLineWarning" hidden></p>
+                                        <p class="campus-setup-help">The band on the map shows your numbers as you change them.</p>
+                                        <button class="campus-line-reset" id="campusLineResetBtn" type="button">Use the recommended 15 m and 25 m</button>
+                                        <div class="campus-setup-actions">
+                                            <button class="admin-cancel-button" id="campusLineCancelBtn" type="button">Cancel</button>
+                                            <button class="admin-primary-button" id="campusLineSaveBtn" type="button">Save distances</button>
+                                        </div>
+                                    </div>
+                                </section>
                             </div>
 
                             <div id="campusRouteRecording" hidden>
@@ -417,6 +455,7 @@
                             <div id="campusRouteDrawing" hidden>
                                 <p class="campus-route-title" id="campusDrawTitle">Drawing a route</p>
                                 <p class="campus-setup-help">Click along the walkway from the start (usually a gate) to the department. Drag a point to move it, click a point to remove it, or click the line to add a point there.</p>
+                                <p class="campus-satellite-tip" id="campusSatelliteTip" hidden>Use <b>Satellite</b> and put each point on the walkway you can see. Visitors' arrows are put on this line, so it should run where people really walk.</p>
                                 <p class="campus-setup-count" id="campusDrawCount">0 points · 0 m</p>
                                 <div class="campus-setup-actions">
                                     <button class="admin-cancel-button" id="campusDrawUndoBtn" type="button">Undo last point</button>
@@ -712,8 +751,8 @@
     <script src="campus_map.js?v=20261005-2"></script>
     <script src="gps_filter.js?v=20261012-1"></script>
     <script src="campus_gps.js?v=20261012-1"></script>
-    <script src="campus_setup.js?v=20261122-1"></script>
-    <script src="campus_routes_editor.js?v=20261107-3"></script>
+    <script src="campus_setup.js?v=20261128-1"></script>
+    <script src="campus_routes_editor.js?v=20261128-1"></script>
     <script src="campus_inside_editor.js?v=20261107-3"></script>
     <script src="admin.js?v=20261128-1"></script>
 </body>

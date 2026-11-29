@@ -73,6 +73,8 @@ jobs:
         run: docker exec web php /var/www/html/phone_tracker/tools/visitor_rights_test.php
       - name: People with a visitor, the ID check, and publishing the app
         run: docker exec web php /var/www/html/phone_tracker/tools/group_visits_test.php
+      - name: Keeping visitors on the route line, and satellite pictures
+        run: docker exec web php /var/www/html/phone_tracker/tools/route_line_test.php --database
 
       # Each failed check is written as an error note, which shows on the pull request
       # without opening the log.
@@ -126,6 +128,8 @@ jobs:
           expect "Script in the directions photos folder" "$(status $base/uploads/directions/ci.php)" 403
           directions=$(status "$base/admin_office_directions.php")
           [ "$directions" = 401 ] || [ "$directions" = 403 ] || fail "Directions editor without signing in: expected 401 or 403, got $directions"
+          line=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" -d '{"snap_meters":5,"weak_gps_meters":5}' "$base/admin_route_line.php")
+          [ "$line" = 401 ] || [ "$line" = 403 ] || fail "Changing the route line distances without signing in: expected 401 or 403, got $line"
 
           # The published password "password" no longer works; the chosen one asks for a new password.
           jar=$(mktemp)
@@ -219,6 +223,8 @@ jobs:
           [ -n "$id" ] || fail "The walk-in reply had no appointment id: ${reply:0:300}"
           reply=$(send -H "Authorization: Bearer $token" "$api/campus_map.php?appointment_id=$id")
           contains "$reply" '"walking_routes"' || fail "campus_map.php did not answer with walking_routes: ${reply:0:300}"
+          # How far from the line the app keeps the arrow on it: the defaults until an admin changes them.
+          contains "$reply" '"route_line":{"snap_meters":15,"weak_gps_meters":25}' || fail "campus_map.php did not answer with route_line 15 and 25: ${reply:0:400}"
 
 
           # Visitors only see an office that has someone to answer it.

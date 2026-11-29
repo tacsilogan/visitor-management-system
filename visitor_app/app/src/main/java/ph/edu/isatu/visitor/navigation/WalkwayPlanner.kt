@@ -60,7 +60,7 @@ data class WalkingPath(
 
     /**
      * The same path from its point on the walkway, without the straight leg onto it: for a
-     * visitor who is on the walkway as far as GPS can tell (see [PathFollower]), so distances
+     * visitor who is on the walkway as far as GPS can tell (see [RouteSnapper]), so distances
      * and turns are measured along the blue line itself.
      */
     fun onWalkway(): WalkingPath =
