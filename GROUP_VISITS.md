@@ -94,14 +94,19 @@ without the app; each adult needs an ID type there as well.
 ## Getting the app
 
 - **The main address** (`index.php`, drawn by `phone_tracker/get_app_page.php`) is now the
-  visitors' page:
-  - **Download** with the current version, its size and date, and what's new;
-  - how to install it;
-  - a QR code for opening the page on a phone from a laptop;
-  - what to do without an Android phone (Register at the gate);
-  - **Staff sign in**, at the top and at the bottom.
+  visitors' page. The opening screen fills the window: what the app is for, **Download for
+  Android** with the version, its size, and what's new, and on a computer the app beside a QR
+  code for opening the page on a phone. Then one full-width section per subject:
+  - **How it works:** book, get your pass, check in at the gate, find the office;
+  - **Install:** the four steps with pictures, why the phone warns, and Download again;
+  - **Good to know:** without an Android phone (Register at the gate), groups, at the gate;
+  - **Your privacy:** location only during the visit, stopping any time, kept a year;
+  - **Questions:** five short answers;
+  - **Ready for your visit:** Download, and the QR code on a computer.
 
-  Until a version is published, the page says the app is coming soon.
+  **Staff sign in** is in the top bar, once. The bar turns solid when the page scrolls; on a
+  computer it lists the sections, and once the opening Download button is out of sight it adds
+  "Get the app". Until a version is published, the page says the app is coming soon.
 - **`download_app.php`** serves the current APK. A download is counted by the time only,
   never by who.
 - **`api/v1/app_release.php`** (no sign-in) gives the current version. From 0.13.0, the app
