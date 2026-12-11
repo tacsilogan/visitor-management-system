@@ -3675,6 +3675,17 @@
 
     /* ---------- Keyboard shortcuts on a laptop ---------- */
 
+    /** Puts the cursor in the Home search, first scrolling it out from under the top bar. */
+    function focusSearch() {
+        const box = byId("admSearchBox");
+        const bar = document.querySelector(".admin-topbar");
+        const below = box.getBoundingClientRect().top - (bar ? bar.getBoundingClientRect().bottom : 0);
+        if (below < 12) {
+            window.scrollBy(0, below - 12);
+        }
+        byId("admSearch").focus({ preventScroll: true });
+    }
+
     document.addEventListener("keydown", function (event) {
         const typing = event.target.closest && event.target.closest("input, textarea, select, [contenteditable]");
         if (typing || event.ctrlKey || event.metaKey || event.altKey) {
@@ -3688,7 +3699,7 @@
         if (event.key === "/" && !dialogOpen) {
             event.preventDefault();
             go("home", { history: "push" });
-            window.setTimeout(function () { byId("admSearch").focus(); }, 30);
+            window.setTimeout(focusSearch, 30);
         } else if ((event.key === "n" || event.key === "N") && !dialogOpen) {
             event.preventDefault();
             openAdd({});

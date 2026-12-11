@@ -15938,9 +15938,11 @@ body.ofc-has-savebar .ofc-main {
 
 /* ---------- One search for everything ---------- */
 
+/* Its results cover the page below it (sticky bars are 20), but the box scrolls under the
+   top bar (30) and the phone menu strip (25) instead of painting over them. */
 .adm-search {
     position: relative;
-    z-index: 30;
+    z-index: 22;
 }
 
 .adm-kbd {
