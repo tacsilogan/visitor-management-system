@@ -10433,26 +10433,6 @@ html.has-expanded-map body {
     font-weight: 600;
 }
 
-.inside-editor .inside-step-photo-remove {
-    min-height: 0;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    background: none;
-    box-shadow: none;
-    color: #5d6875;
-    font-size: 11px;
-    font-weight: 500;
-    text-decoration: underline;
-    cursor: pointer;
-}
-
-.inside-editor .inside-step-photo-remove:hover {
-    background: none;
-    color: #b42318;
-    transform: none;
-}
-
 .inside-step-tools {
     display: flex;
     flex-direction: column;
@@ -20795,4 +20775,827 @@ body[data-adm-view="campus"]:has(.ce-savebar:not([hidden])) .office-toast[popove
     height: 20px;
     margin: 0;
     padding: 0;
+}
+
+/* ---------- Campus map › Inside the building: step photos and their editor (campus_photo_editor.js) ---------- */
+
+/* ---------- A step's photo tile ---------- */
+
+/* No photo yet: click to choose, or drop a photo on the step */
+.pe-addtile span {
+    gap: 1px;
+}
+
+.pe-addtile small {
+    color: #5d6875;
+    font-size: 9.5px;
+    font-weight: 500;
+}
+
+.pe-addtile .pe-t-drop,
+.inside-step.is-drop .pe-addtile .pe-t-add,
+.inside-step.is-drop .pe-addtile small {
+    display: none;
+}
+
+.inside-step.is-drop .pe-addtile .pe-t-drop {
+    display: block;
+}
+
+@media (hover: none) {
+    .pe-addtile small {
+        display: none;
+    }
+}
+
+/* A photo: the tile opens the editor; the dark strip says so, like "Change photo" before */
+.inside-editor .pe-phototile {
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    background: #edf2f8;
+    box-shadow: none;
+    font: inherit;
+    transform: none;
+}
+
+.inside-editor .pe-phototile:hover {
+    background: #edf2f8;
+    transform: none;
+}
+
+.inside-editor .pe-phototile:hover span,
+.inside-editor .pe-phototile:focus-visible span {
+    background: rgba(7, 67, 145, 0.9);
+}
+
+.inside-editor .pe-phototile:focus-visible {
+    outline: 2px solid #0755b5;
+    outline-offset: 2px;
+}
+
+.pe-phototile span svg {
+    width: 12px;
+    height: 12px;
+}
+
+.pe-phototile span {
+    flex-direction: row !important;
+    gap: 4px !important;
+}
+
+.pe-phototile .pe-t-drop {
+    display: none;
+}
+
+.inside-step.is-drop .pe-phototile .pe-t-edit {
+    display: none;
+}
+
+.inside-step.is-drop .pe-phototile .pe-t-drop {
+    display: inline;
+}
+
+/* A photo being read */
+.pe-busytile {
+    cursor: progress;
+}
+
+.pe-busytile span {
+    gap: 6px !important;
+    color: #0755b5;
+}
+
+.pe-spin {
+    width: 20px;
+    height: 20px;
+    border: 2.5px solid #c9d8ee;
+    border-top-color: #0755b5;
+    border-radius: 50%;
+    animation: pe-spin 0.8s linear infinite;
+}
+
+@keyframes pe-spin {
+    to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pe-spin {
+        animation-duration: 2.4s;
+    }
+}
+
+/* A photo dragged over a step */
+.inside-step.is-drop {
+    border-color: #0755b5;
+    background: #f3f7fe;
+    box-shadow: 0 0 0 1px #0755b5;
+}
+
+.inside-step.is-drop .pe-addtile {
+    border: 2px solid #0755b5;
+    background: #e8f0fb;
+    color: #0755b5;
+}
+
+.inside-step.is-drop .pe-phototile {
+    box-shadow: 0 0 0 2px #0755b5;
+}
+
+/* Edit photo · Replace · Remove, under the step's sentence */
+.pe-photoacts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 14px;
+}
+
+.inside-editor .pe-photoacts button {
+    display: inline-flex;
+    min-height: 0;
+    margin: 0;
+    padding: 2px 0;
+    align-items: center;
+    gap: 4px;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    color: #0755b5;
+    font: 600 11.5px var(--font-ui);
+    cursor: pointer;
+    transform: none;
+}
+
+.inside-editor .pe-photoacts button:hover {
+    background: none;
+    color: #054391;
+    text-decoration: underline;
+    transform: none;
+}
+
+.inside-editor .pe-photoacts button.is-remove {
+    color: #5d6875;
+}
+
+.inside-editor .pe-photoacts button.is-remove:hover {
+    color: #b42318;
+}
+
+.pe-photoacts svg {
+    width: 14px;
+    height: 14px;
+    fill: currentColor;
+}
+
+/* Fingers need a taller target than a mouse */
+@media (pointer: coarse) {
+    .inside-editor .pe-photoacts button {
+        min-height: 32px;
+        padding: 4px 2px;
+    }
+}
+
+
+/* "Photo removed. Undo" */
+.inside-editor .pe-undo {
+    min-height: 0;
+    margin: 0 0 0 8px;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    color: inherit;
+    font: 700 inherit;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+/* Save directions: the upload's progress */
+.pe-progress {
+    display: inline-block;
+    width: 120px;
+    height: 6px;
+    margin-left: 8px;
+    overflow: hidden;
+    border-radius: 3px;
+    background: #e3e8ef;
+    vertical-align: middle;
+}
+
+.pe-progress i {
+    display: block;
+    height: 100%;
+    border-radius: 3px;
+    background: #0755b5;
+    transition: width 0.12s linear;
+}
+
+/* ---------- The editor ---------- */
+
+.pe-dialog {
+    width: min(96vw, 1100px);
+    height: min(94vh, 790px);
+    max-height: none;
+    overflow: hidden;
+}
+
+.pe-wrap {
+    display: grid;
+    height: 100%;
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    gap: 10px;
+    padding: 16px 22px 14px;
+    color: #142033;
+}
+
+.pe-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.pe-head h2 {
+    margin: 0;
+    outline: none;
+    color: #142033;
+    font-size: 20px;
+    line-height: 1.3;
+}
+
+.pe-head .admin-eyebrow {
+    margin: 0 0 2px;
+}
+
+.pe-note {
+    display: flex;
+    margin: 0;
+    padding: 8px 12px;
+    align-items: flex-start;
+    gap: 8px;
+    border-radius: 10px;
+    background: #f3f6fa;
+    color: #475467;
+    font-size: 12.5px;
+    line-height: 1.5;
+}
+
+.pe-note.is-warn {
+    border: 1px solid var(--ofc-amber-line);
+    background: var(--ofc-amber-bg);
+    color: #7a3e00;
+}
+
+.pe-note svg {
+    width: 18px;
+    height: 18px;
+    margin-top: 1px;
+    flex: none;
+    fill: currentColor;
+}
+
+.pe-note:empty {
+    display: none;
+}
+
+.pe-body {
+    display: grid;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr) 252px;
+    gap: 18px;
+}
+
+.pe-main {
+    display: grid;
+    min-width: 0;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 12px;
+}
+
+/* The photo under its frame: the dark stage, dimmed outside the frame */
+.pe-stage {
+    position: relative;
+    min-height: 260px;
+    overflow: hidden;
+    border-radius: 12px;
+    background: #1b2230;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+}
+
+.pe-stage.is-dragging {
+    cursor: grabbing;
+}
+
+.pe-stage:focus-visible {
+    outline: 3px solid rgba(7, 85, 181, 0.55);
+    outline-offset: 2px;
+}
+
+#peCanvas {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.pe-frame {
+    position: absolute;
+    border: 2px solid #ffffff;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+    pointer-events: none;
+}
+
+/* Thirds, while the photo is being moved */
+.pe-frame::before,
+.pe-frame::after {
+    content: "";
+    position: absolute;
+    opacity: 0;
+    transition: opacity 0.15s;
+}
+
+.pe-frame::before {
+    top: 0;
+    bottom: 0;
+    left: 33.333%;
+    width: 33.333%;
+    border-right: 1px solid rgba(255, 255, 255, 0.55);
+    border-left: 1px solid rgba(255, 255, 255, 0.55);
+}
+
+.pe-frame::after {
+    top: 33.333%;
+    right: 0;
+    left: 0;
+    height: 33.333%;
+    border-top: 1px solid rgba(255, 255, 255, 0.55);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.55);
+}
+
+.pe-frame.is-active::before,
+.pe-frame.is-active::after {
+    opacity: 1;
+}
+
+.pe-h {
+    position: absolute;
+    width: 22px;
+    height: 22px;
+    pointer-events: auto;
+    touch-action: none;
+}
+
+/* A larger target than the mark */
+.pe-h::before {
+    content: "";
+    position: absolute;
+    inset: -11px;
+}
+
+.pe-h.is-nw { top: -5px; left: -5px; border-top: 5px solid #fff; border-left: 5px solid #fff; cursor: nwse-resize; }
+.pe-h.is-ne { top: -5px; right: -5px; border-top: 5px solid #fff; border-right: 5px solid #fff; cursor: nesw-resize; }
+.pe-h.is-sw { bottom: -5px; left: -5px; border-bottom: 5px solid #fff; border-left: 5px solid #fff; cursor: nesw-resize; }
+.pe-h.is-se { right: -5px; bottom: -5px; border-right: 5px solid #fff; border-bottom: 5px solid #fff; cursor: nwse-resize; }
+
+.pe-h.is-n,
+.pe-h.is-s {
+    left: 50%;
+    width: 30px;
+    height: 5px;
+    margin-left: -15px;
+    border-radius: 3px;
+    background: #ffffff;
+    cursor: ns-resize;
+}
+
+.pe-h.is-n { top: -4px; }
+.pe-h.is-s { bottom: -4px; }
+
+.pe-h.is-w,
+.pe-h.is-e {
+    top: 50%;
+    width: 5px;
+    height: 30px;
+    margin-top: -15px;
+    border-radius: 3px;
+    background: #ffffff;
+    cursor: ew-resize;
+}
+
+.pe-h.is-w { left: -4px; }
+.pe-h.is-e { right: -4px; }
+
+/* The sides move only in Free crop; in Fill 4:3 the corners keep the shape */
+.pe-frame:not(.is-free) .pe-h.is-n,
+.pe-frame:not(.is-free) .pe-h.is-s,
+.pe-frame:not(.is-free) .pe-h.is-w,
+.pe-frame:not(.is-free) .pe-h.is-e {
+    display: none;
+}
+
+.pe-tag {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: rgba(10, 16, 26, 0.72);
+    color: #ffffff;
+    font-size: 11.5px;
+    font-weight: 600;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s;
+}
+
+.pe-tag.is-on {
+    opacity: 1;
+}
+
+/* Tools under the photo */
+.pe-tools {
+    display: grid;
+    gap: 10px;
+}
+
+.pe-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+}
+
+.pe-iconrow,
+.pe-history {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.pe-dialog .pe-icon {
+    display: grid;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    place-items: center;
+    border: 1px solid #d5dbe3;
+    border-radius: 10px;
+    background: #ffffff;
+    color: #26313f;
+    cursor: pointer;
+}
+
+.pe-dialog .pe-icon:hover {
+    background: #f1f4f8;
+}
+
+.pe-dialog .pe-icon[aria-pressed="true"] {
+    border-color: #0755b5;
+    background: var(--ofc-blue-soft);
+    color: #0755b5;
+}
+
+.pe-dialog .pe-icon:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.pe-dialog .pe-icon:disabled:hover {
+    background: #ffffff;
+}
+
+.pe-dialog .pe-icon.is-small {
+    width: 36px;
+    height: 36px;
+}
+
+.pe-icon svg,
+.pe-mini svg {
+    width: 20px;
+    height: 20px;
+    fill: currentColor;
+}
+
+.pe-shape {
+    display: inline-flex;
+    padding: 3px;
+    gap: 2px;
+    border-radius: 10px;
+    background: #eef1f5;
+}
+
+.pe-dialog .pe-shape button {
+    min-height: 34px;
+    padding: 6px 13px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: #475467;
+    font: 600 12.5px var(--font-ui);
+    cursor: pointer;
+}
+
+.pe-dialog .pe-shape button:hover {
+    color: #142033;
+}
+
+.pe-dialog .pe-shape button[aria-checked="true"] {
+    background: #ffffff;
+    box-shadow: 0 1px 3px rgba(20, 35, 55, 0.16);
+    color: #0755b5;
+}
+
+.pe-sliders {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px 24px;
+}
+
+.pe-slider {
+    display: grid;
+    margin: 0;
+    grid-template-columns: auto minmax(0, 1fr) 46px;
+    align-items: center;
+    gap: 10px;
+    color: #26313f;
+    font-size: 12.5px;
+    font-weight: 600;
+}
+
+.pe-slider.pe-zoom {
+    grid-template-columns: auto 30px minmax(0, 1fr) 30px 46px;
+    gap: 6px;
+}
+
+.pe-slider.pe-zoom label {
+    margin: 0 4px 0 0;
+}
+
+.pe-slider input[type="range"] {
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    accent-color: #0755b5;
+}
+
+.pe-slider output {
+    color: #475467;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+.pe-dialog .pe-mini {
+    display: grid;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    place-items: center;
+    border: 0;
+    border-radius: 8px;
+    background: #eef1f5;
+    color: #26313f;
+    cursor: pointer;
+}
+
+.pe-dialog .pe-mini:hover {
+    background: #e0e5eb;
+}
+
+.pe-mini svg {
+    width: 18px;
+    height: 18px;
+}
+
+/* What visitors see: the app's step screen, smaller */
+.pe-side {
+    display: flex;
+    min-height: 0;
+    flex-direction: column;
+    gap: 10px;
+    overflow-y: auto;
+}
+
+.pe-side .ce-gh {
+    margin: 0;
+}
+
+.pe-phonewrap {
+    display: flex;
+    justify-content: center;
+}
+
+.pe-phonewrap .inside-phone {
+    zoom: 0.55;
+}
+
+/* As tall as the step needs: a long sentence never runs under the buttons */
+.pe-phonewrap .inside-phone-screen {
+    height: auto;
+    min-height: 560px;
+}
+
+.pe-phonewrap canvas {
+    display: block;
+    width: 324px;
+    height: 243px;
+}
+
+.pe-phonewrap .pe-shot {
+    position: relative;
+}
+
+.pe-phonewrap .pe-shotlabel {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: rgba(10, 16, 26, 0.72);
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.pe-facts {
+    margin: 0;
+    color: #475467;
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.pe-facts b {
+    color: #142033;
+}
+
+.pe-facts .is-good {
+    color: #08703f;
+    font-weight: 600;
+}
+
+.pe-facts .is-warn {
+    color: #a85600;
+    font-weight: 600;
+}
+
+/* Undo, Redo, Reset · Cancel, Apply */
+.pe-foot {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-top: 12px;
+    border-top: 1px solid #e6eaef;
+}
+
+.pe-dialog .pe-text {
+    min-height: 36px;
+    padding: 6px 13px;
+    border: 1px solid #d5dbe3;
+    border-radius: 10px;
+    background: #ffffff;
+    color: #26313f;
+    font: 600 12.5px var(--font-ui);
+    cursor: pointer;
+}
+
+.pe-dialog .pe-text:hover {
+    background: #f1f4f8;
+}
+
+.pe-keys {
+    flex: 1;
+    margin: 0;
+    color: #667085;
+    font-size: 11.5px;
+    text-align: center;
+}
+
+.pe-foot .admin-cancel-button,
+.pe-foot .admin-primary-button {
+    min-height: 40px;
+    padding: 9px 18px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.pe-dialog button:focus-visible,
+.pe-dialog input:focus-visible {
+    outline: 3px solid rgba(7, 85, 181, 0.4);
+    outline-offset: 2px;
+}
+
+/* Tablets */
+@media (max-width: 1050px) {
+    .pe-body {
+        grid-template-columns: minmax(0, 1fr) 210px;
+    }
+
+    .pe-phonewrap .inside-phone {
+        zoom: 0.5;
+    }
+
+    .pe-sliders {
+        grid-template-columns: 1fr;
+    }
+
+    .pe-keys {
+        display: none;
+    }
+
+    .pe-foot .admin-cancel-button {
+        margin-left: auto;
+    }
+}
+
+/* Phones: the whole screen, the photo on top, the preview after the tools */
+@media (max-width: 720px) {
+    .pe-dialog {
+        width: 100vw;
+        max-width: 100vw;
+        height: 100dvh;
+        margin: 0;
+        border-radius: 0;
+    }
+
+    .pe-wrap {
+        gap: 8px;
+        padding: 12px 12px calc(10px + env(safe-area-inset-bottom));
+    }
+
+    .pe-head h2 {
+        font-size: 18px;
+    }
+
+    .pe-body {
+        display: block;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+
+    .pe-main {
+        display: block;
+    }
+
+    .pe-stage {
+        height: 46dvh;
+        min-height: 240px;
+        margin-bottom: 12px;
+    }
+
+    .pe-row {
+        justify-content: center;
+    }
+
+    .pe-side {
+        margin-top: 16px;
+        overflow: visible;
+    }
+
+    .pe-foot {
+        gap: 8px;
+    }
+
+    .pe-foot .admin-cancel-button,
+    .pe-foot .admin-primary-button {
+        padding: 9px 14px;
+    }
+}
+/* The tile's words keep the step row's weight */
+.inside-photo b {
+    font-weight: 600;
+}
+
+.pe-phototile b {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-weight: 500;
+}
+
+/* Your edit · Without editing: the same switch as "Near the building · Steps" */
+.pe-dialog .pe-compare {
+    margin: 0;
+}
+
+.pe-dialog .pe-compare button {
+    min-height: 30px;
+    margin: 0;
+    padding: 5px 4px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    box-shadow: none;
+    color: #4d5866;
+    font: 600 11.5px var(--font-ui);
+    cursor: pointer;
+}
+
+.pe-dialog .pe-compare button.is-on {
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(23, 32, 51, 0.16);
+    color: #0755b5;
 }

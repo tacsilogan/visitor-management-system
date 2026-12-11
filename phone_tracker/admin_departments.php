@@ -316,7 +316,7 @@ switch ($action) {
             auth_json_error(409, "in_use", "This office has appointments, personnel, or a schedule, so it can only be archived.");
         }
         require_step_up_json();
-        $directionPhotos = array_column(office_directions_load($conn, $code)[$code]["steps"] ?? [], "photo");
+        $directionPhotos = office_directions_photo_paths(office_directions_load($conn, $code, true)[$code]["steps"] ?? []);
         $conn->begin_transaction();
         try {
             foreach ([

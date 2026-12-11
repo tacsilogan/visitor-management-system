@@ -55,6 +55,8 @@ JSON for this Android client file.
    - `phone_tracker/campus_closure_migration.sql` (the administrator closing the whole campus for a day)
    - `phone_tracker/group_visits_migration.sql` (the people with a visitor, the ID check at the
      gate, and the visitor app on the website)
+   - `phone_tracker/step_photo_originals_migration.sql` (step photos keep the photo as it was
+     chosen, so they can be edited again)
 
    An existing database only needs the files it is missing. Every migration can be run
    again safely. Do not import `app_users_office_code_migration.sql`,

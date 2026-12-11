@@ -24,11 +24,31 @@ it.
 
 The phone in the panel shows what the visitor will see, and **Hear it read aloud** reads it.
 **Cancel**, or leaving for another screen, asks first when something isn't saved. A department
-shows as ready when it has a building, a floor, and a description or steps. Photos
-are shrunk in the browser to 1280 pixels (which also removes their hidden location data) and sent
-with **Save directions**, so an abandoned edit leaves nothing on the server. They are kept in
-`uploads/directions`, on the persistent `/data` volume when hosted. Hold the phone sideways:
-the app shows photos at 4:3.
+shows as ready when it has a building, a floor, and a description or steps.
+
+### Step photos
+
+The app shows every step photo at 4:3, so a photo is edited here before visitors see it:
+
+- **Add photo** on a step, or drop a photo on the step. A 4:3 photo is added at once; any other
+  shape opens the editor first (**Choose what visitors see**), so nothing is cut off unseen.
+  JPG, PNG and WebP; iPhone HEIC photos must be sent as JPG; under 400 pixels is refused.
+- Click the photo, or **Edit photo**, to open the editor again: **Rotate left/right**, **Mirror**,
+  **Straighten** (±15°), **Zoom**, and drag the photo in the frame. **Fill 4:3** fills the
+  frame; **Whole photo** keeps all of it on pale bands; **Free crop** drags the frame's corners
+  and sides. Undo, Redo, Reset; Esc or **Cancel** leaves the step as it was. The phone beside it
+  shows the step screen with the finished photo, and **Without editing** compares.
+- **Replace** chooses another photo; **Remove** takes it off, with **Undo** beside the message.
+
+The browser makes both files, because the server has no image library: the picture visitors get
+(4:3, at most 1280 × 960, at most 450 KB) and the photo as it was chosen (the right way up, at
+most 2048 pixels), with the settings. Both are drawn again, which removes their hidden location
+data. They are sent with **Save directions**, so an abandoned edit leaves nothing on the server,
+and kept in `uploads/directions`, on the persistent `/data` volume when hosted. Visitors and the
+visitor API only ever get the picture. A photo saved before this was added has no original: the
+first edit starts from its picture, which is then kept as the original. `.htaccess` lets
+`admin_office_directions.php` take up to 40 MB in one save (8 pictures and 8 originals); every
+other script keeps the server's 8 MB.
 
 With nothing written, an office still works: GPS leads to its pin, and the visitor taps there.
 
@@ -73,6 +93,8 @@ on-screen ones.
 | File | Purpose |
 |---|---|
 | `phone_tracker/campus_inside_editor.js` | Inside the building: step 3 on an office's page in Campus map |
+| `phone_tracker/campus_photo_editor.js` | The step photo editor, and the files it makes |
+| `phone_tracker/step_photo_originals_migration.sql` | Keeps each photo's original and settings |
 | `phone_tracker/admin_office_directions.php` | Loads and saves directions and photos (administrators only) |
 | `phone_tracker/office_directions_service.php` | The rules, shared with the visitor API |
 | `phone_tracker/api/v1/campus_map.php` | Sends each stop's directions to the app |
@@ -86,7 +108,8 @@ on-screen ones.
 
 ## Testing
 
-`php phone_tracker/tools/office_directions_test.php` checks the rules, and the app's
+`php phone_tracker/tools/office_directions_test.php` checks the rules (with `--database`, also
+saving photos, originals and settings, and removing files no step uses), and the app's
 `OfficeDirectionsTest`, `GuidanceEngineTest` and `RouteGuidanceTest` check the sentences and
 when GPS asks. On a phone:
 

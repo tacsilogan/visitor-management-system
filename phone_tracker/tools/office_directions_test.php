@@ -59,9 +59,44 @@ $read = office_directions_read_input([
 ]);
 same($read["building"], "CCI Building", "spaces inside the name");
 same($read["visitor_message"], "Take the stairs. Show your pass.", "line breaks become spaces, so the voice reads one sentence");
-same($read["steps"][0], ["text" => "Enter through the main door.", "photo" => ""], "a step without a photo");
+same($read["steps"][0], ["text" => "Enter through the main door.", "photo" => "", "original" => "", "edit" => ""], "a step without a photo");
 same($read["steps"][1]["photo"], "uploads/directions/0123456789abcdef0123456789abcdef.jpg", "a step that keeps its photo");
 same($read["steps"][2]["new_photo"], 3, "a step with a new photo keeps its number");
+
+// A photo keeps the photo it was made from, and how: checked, and written the same way every time.
+$photoA = "uploads/directions/0123456789abcdef0123456789abcdef.jpg";
+$photoB = "uploads/directions/fedcba9876543210fedcba9876543210.jpg";
+$edit = ["q" => 1, "f" => true, "a" => -2.456, "mode" => "free", "cx" => 1024, "cy" => 700.5, "w" => 1500.123, "h" => 900];
+$edited = office_directions_read_input(["steps" => [
+    ["text" => "Go up.", "photo" => $photoA, "original" => $photoB, "edit" => $edit],
+    ["text" => "Turn left.", "new_photo" => 0, "new_original" => 1, "edit" => $edit],
+    ["text" => "Turn right.", "photo" => $photoA, "edit" => $edit],
+    ["text" => "Walk on.", "photo" => "", "original" => $photoB, "new_original" => 2, "edit" => $edit],
+    ["text" => "Stop.", "photo" => $photoA, "original" => $photoB],
+]])["steps"];
+same($edited[0]["original"], $photoB, "a photo keeps its original");
+same($edited[0]["edit"], '{"q":1,"f":true,"a":-2.46,"mode":"free","cx":1024.0,"cy":700.5,"w":1500.12,"h":900.0}', "the settings are kept as tidy JSON");
+same([$edited[1]["new_photo"], $edited[1]["new_original"]], [0, 1], "a new photo and its new original keep their numbers");
+same([$edited[2]["original"], $edited[2]["edit"]], ["", ""], "settings without an original are dropped");
+same([$edited[3]["original"], $edited[3]["edit"], isset($edited[3]["new_original"])], ["", "", false], "a step without a photo keeps no original");
+same($edited[4]["edit"], "", "an original that was not edited here");
+check(strlen($edited[0]["edit"]) <= 255, "the settings fit their column");
+foreach ([
+    "a turn that is not a quarter" => ["q" => 4] + $edit,
+    "a turn written as text" => ["q" => "1"] + $edit,
+    "a mirror that is not yes or no" => ["f" => 1] + $edit,
+    "a tilt beyond the slider" => ["a" => 15.5] + $edit,
+    "an unknown frame" => ["mode" => "circle"] + $edit,
+    "a crop with no width" => ["w" => 0] + $edit,
+    "a crop larger than any photo" => ["h" => 6000] + $edit,
+    "a position written as text" => ["cx" => "1024"] + $edit,
+    "a missing size" => array_diff_key($edit, ["h" => 0]),
+    "settings that are not a list" => "rotate",
+] as $what => $bad) {
+    refused(["steps" => [["text" => "Go.", "photo" => $photoA, "original" => $photoB, "edit" => $bad]]], "could not be read. Edit the photo again", "the settings: {$what}");
+}
+refused(["steps" => [["text" => "Go.", "photo" => $photoA, "original" => "../db.php"]]], "could not be read", "an original outside the directions folder");
+same(office_directions_photo_paths([["photo" => $photoA, "original" => $photoB], ["photo" => "", "original" => ""], ["photo" => $photoA]]), [$photoA, $photoA, $photoB], "the files a department's steps use");
 
 // Everything is optional, and nothing at all is fine.
 same(office_directions_read_input([]), office_directions_blank(), "an empty form clears the directions");
@@ -117,6 +152,7 @@ if (in_array("--database", $argv, true)) {
 
     try {
         check(office_directions_schema_ready($conn), "the tables exist");
+        check(office_directions_originals_ready($conn), "steps can keep originals (step_photo_originals_migration.sql)");
 
         // A real picture, a 1 x 1 PNG, stored the way a save stores it.
         $picture = tempnam(sys_get_temp_dir(), "isatu_");
@@ -157,6 +193,44 @@ if (in_array("--database", $argv, true)) {
         office_directions_save($conn, $code . "2", office_directions_read_input([]), $admin);
         check(is_file($sharedFile), "a photo the other department still uses stays");
         $conn->query("DELETE FROM offices WHERE code = '{$code}2'");
+
+        // An edited photo: the picture, the original it was made from, and how.
+        $store = function () use ($picture): string {
+            file_put_contents($picture, base64_decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAEBgIApD5fRAAAAABJRU5ErkJggg=="));
+            return office_directions_store_photo(["tmp_name" => $picture, "error" => UPLOAD_ERR_OK, "size" => filesize($picture)], 1);
+        };
+        $made = $store();
+        $original = $store();
+        $edit = ["q" => 0, "f" => false, "a" => 3.5, "mode" => "fill", "cx" => 1024, "cy" => 768, "w" => 1600, "h" => 1200];
+        $written["steps"][0] = ["text" => "Enter through the main door.", "photo" => $made, "original" => $original, "edit" => $edit];
+        office_directions_save($conn, $code, office_directions_read_input($written), $admin);
+        $forAdmin = office_directions_load($conn, $code, true)[$code]["steps"][0] ?? [];
+        same($forAdmin["original"] ?? null, $original, "the editor gets the original");
+        same($forAdmin["edit"] ?? null, ["q" => 0, "f" => false, "a" => 3.5, "mode" => "fill", "cx" => 1024.0, "cy" => 768.0, "w" => 1600.0, "h" => 1200.0], "and the settings");
+        same(array_keys(office_directions_load($conn, $code)[$code]["steps"][0] ?? []), ["text", "photo"], "visitors get only the text and the picture");
+        check(!is_file($sharedFile), "the photo it replaced is removed");
+
+        // Edited again: a new picture from the same original. The old picture goes, the original stays.
+        $remade = $store();
+        $written["steps"][0]["photo"] = $remade;
+        office_directions_save($conn, $code, office_directions_read_input($written), $admin);
+        check(!is_file(dirname(__DIR__) . "/" . $made) && is_file(dirname(__DIR__) . "/" . $original), "editing again keeps the original and removes the old picture");
+
+        // A photo saved before this update is edited from itself: the old picture becomes the original.
+        $written["steps"][0] = ["text" => "Enter through the main door.", "photo" => $remade, "original" => "", "edit" => null];
+        office_directions_save($conn, $code, office_directions_read_input($written), $admin);
+        check(!is_file(dirname(__DIR__) . "/" . $original), "an original no step uses is removed");
+        $fromItself = $store();
+        $written["steps"][0] = ["text" => "Enter through the main door.", "photo" => $fromItself, "original" => $remade, "edit" => $edit];
+        office_directions_save($conn, $code, office_directions_read_input($written), $admin);
+        check(is_file(dirname(__DIR__) . "/" . $remade), "a picture that became an original stays");
+        same(office_directions_load($conn, $code, true)[$code]["steps"][0]["original"] ?? null, $remade, "as the step's original");
+
+        // Removing the photo takes the picture and the original with it.
+        $written["steps"][0] = ["text" => "Enter through the main door.", "photo" => "", "original" => $remade, "edit" => $edit];
+        office_directions_save($conn, $code, office_directions_read_input($written), $admin);
+        check(!is_file(dirname(__DIR__) . "/" . $fromItself) && !is_file(dirname(__DIR__) . "/" . $remade), "a removed photo leaves no files behind");
+        same(office_directions_load($conn, $code, true)[$code]["steps"][0]["original"] ?? null, "", "nor an original");
 
         // Blank directions remove the rows, and leave the location alone.
         office_directions_save($conn, $code, office_directions_read_input([]), $admin);

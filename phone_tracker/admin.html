@@ -7,7 +7,7 @@
     <title>ISATU Admin Dashboard</title>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
     <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.css">
-    <link rel="stylesheet" href="style.css?v=20261211-4">
+    <link rel="stylesheet" href="style.css?v=20261211-5">
 </head>
 <!-- The Admin dashboard (2026-11-22): the same menu and look as the Office Personnel and Security
      pages (style.css "ofc-" parts), with the admin's own parts ("adm-"). admin.js runs it. -->
@@ -263,7 +263,8 @@
             </section>
 
             <!-- ================= CAMPUS MAP ================= -->
-            <!-- The campus map editor (campus_setup.js, with campus_routes_editor.js and campus_inside_editor.js):
+            <!-- The campus map editor (campus_setup.js, with campus_routes_editor.js and campus_inside_editor.js,
+                 whose step photos open in campus_photo_editor.js):
                  the map fills the window beside one panel, which goes from the campus overview to one
                  office's three steps. It stays outside .ofc-main, so the shared rules don't reach the map. -->
             <section class="admin-view adm-campus" data-adm-panel="campus" aria-labelledby="admCampusTitle" hidden>
@@ -518,7 +519,8 @@
     <script src="campus_gps.js?v=20261012-1"></script>
     <script src="campus_setup.js?v=20261211-2"></script>
     <script src="campus_routes_editor.js?v=20261211-1"></script>
-    <script src="campus_inside_editor.js?v=20261211-1"></script>
+    <script src="campus_photo_editor.js?v=20261211-1"></script>
+    <script src="campus_inside_editor.js?v=20261211-2"></script>
     <script src="admin.js?v=20261211-2"></script>
 </body>
 </html>

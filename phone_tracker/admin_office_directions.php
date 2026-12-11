@@ -3,9 +3,12 @@
  * Campus Map > Inside (INDOOR_DIRECTIONS.md): each department's building, floor, room,
  * description for visitors, and steps from the building door to the office door.
  *
- * GET   every department's directions.
+ * GET   every department's directions, each photo with its original and how it was edited.
  * POST  (multipart) office_code, payload: the directions as JSON, and photo_0, photo_1, ...:
- *       new photos, which a step asks for with "new_photo". The browser shrinks photos first.
+ *       new photos, which a step asks for with "new_photo"; original_0, original_1, ...: the
+ *       photos as they were chosen, which a step asks for with "new_original". The browser makes
+ *       both (campus_photo_editor.js), because the server has no image library. .htaccess lets
+ *       this script take a larger request than the rest of the site.
  */
 require_once __DIR__ . "/db.php";
 require_once __DIR__ . "/session_bootstrap.php";
@@ -21,7 +24,7 @@ if (!office_directions_schema_ready($conn)) {
 }
 
 if (strtoupper((string) $_SERVER["REQUEST_METHOD"]) === "GET") {
-    auth_json(["success" => true, "directions" => (object) office_directions_load($conn)]);
+    auth_json(["success" => true, "directions" => (object) office_directions_load($conn, null, true)]);
 }
 
 // PHP drops everything when a request is larger than post_max_size.
@@ -38,6 +41,8 @@ if (!is_array($input)) {
 }
 
 $stored = [];
+// Before step_photo_originals_migration.sql, only the pictures are kept.
+$keepOriginals = office_directions_originals_ready($conn);
 try {
     $directions = office_directions_read_input($input);
     // A step keeps a photo only if it is one this department already has, or one that was copied.
@@ -53,7 +58,23 @@ try {
         } elseif ($step["photo"] !== "" && !is_file(office_directions_photo_folder() . DIRECTORY_SEPARATOR . basename($step["photo"]))) {
             throw new InvalidArgumentException("The photo of step " . ($index + 1) . " is no longer on the server. Choose it again.");
         }
-        unset($directions["steps"][$index]["new_photo"]);
+        if (!$keepOriginals) {
+            $directions["steps"][$index]["original"] = "";
+            $directions["steps"][$index]["edit"] = "";
+        } elseif (isset($step["new_original"])) {
+            $upload = $_FILES["original_" . $step["new_original"]] ?? null;
+            if (!is_array($upload)) {
+                throw new InvalidArgumentException("The photo of step " . ($index + 1) . " did not arrive. Choose it again.");
+            }
+            $path = office_directions_store_photo($upload, $index + 1);
+            $stored[] = $path;
+            $directions["steps"][$index]["original"] = $path;
+        } elseif ($step["original"] !== "" && !is_file(office_directions_photo_folder() . DIRECTORY_SEPARATOR . basename($step["original"]))) {
+            // Visitors still get the picture; the next edit starts from the picture itself.
+            $directions["steps"][$index]["original"] = "";
+            $directions["steps"][$index]["edit"] = "";
+        }
+        unset($directions["steps"][$index]["new_photo"], $directions["steps"][$index]["new_original"]);
     }
     office_directions_save($conn, $officeCode, $directions, (int) $_SESSION["user_id"]);
 } catch (InvalidArgumentException $problem) {
@@ -68,7 +89,7 @@ try {
     throw $error;
 }
 
-$saved = office_directions_load($conn, $officeCode)[$officeCode] ?? office_directions_blank();
+$saved = office_directions_load($conn, $officeCode, true)[$officeCode] ?? office_directions_blank();
 auth_audit($conn, (int) $_SESSION["user_id"], "campus.directions_saved", "office", $officeCode, [
     "office_code" => $officeCode,
     "where" => office_directions_where($saved),

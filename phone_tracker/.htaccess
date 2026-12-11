@@ -32,3 +32,13 @@
         php_value max_input_time 300
     </IfModule>
 </Files>
+
+# Admin › Campus map › Inside the building saves up to 8 step photos at once, each as the 4:3
+# picture visitors get and the photo as it was chosen (kept for editing it again). The browser
+# shrinks both first; each file stays under the server's 4 MB (admin_office_directions.php).
+<Files "admin_office_directions.php">
+    <IfModule php_module>
+        php_value post_max_size 40M
+        php_value max_input_time 120
+    </IfModule>
+</Files>

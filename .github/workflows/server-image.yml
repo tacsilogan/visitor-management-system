@@ -128,6 +128,16 @@ jobs:
           expect "Script in the directions photos folder" "$(status $base/uploads/directions/ci.php)" 403
           directions=$(status "$base/admin_office_directions.php")
           [ "$directions" = 401 ] || [ "$directions" = 403 ] || fail "Directions editor without signing in: expected 401 or 403, got $directions"
+          # Saving directions may send up to 40 MB (8 step pictures and the photos they were
+          # edited from; phone_tracker/.htaccess); every other script keeps the 8 MB limit.
+          # PHP logs each request over its limit, before the script refuses the visitor.
+          big=$(mktemp)
+          head -c 12000000 /dev/zero > "$big"
+          curl -s -o /dev/null -X POST -F "payload=@$big" "$base/admin_office_directions.php"
+          curl -s -o /dev/null -X POST -F "payload=@$big" "$base/admin_route_line.php"
+          sleep 1
+          over=$(docker logs web 2>&1 | grep -c "exceeds the limit of 8388608 bytes" || true)
+          [ "$over" = 1 ] || fail "Request limits: expected only the 12 MB request to admin_route_line.php over the 8 MB limit; PHP reported $over requests over it"
           line=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" -d '{"snap_meters":5,"weak_gps_meters":5}' "$base/admin_route_line.php")
           [ "$line" = 401 ] || [ "$line" = 403 ] || fail "Changing the route line distances without signing in: expected 401 or 403, got $line"
 
