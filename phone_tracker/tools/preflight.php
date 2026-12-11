@@ -263,7 +263,7 @@ if ($unpinned) {
 }
 if ($routeOnly) {
     preflight_line("WARN", "A walking route but no pin: " . implode(", ", $routeOnly)
-        . ". Visitors are guided to where the route ends; place the pin at the door in Campus Map > Offices.");
+        . ". Visitors are guided to where the route ends; place the pin at the door in Campus map (open the office).");
 }
 $activeOffices = (int) preflight_scalar($conn, "SELECT COUNT(*) FROM offices WHERE is_active = 1");
 $routedOffices = (int) preflight_scalar(
@@ -273,7 +273,7 @@ $routedOffices = (int) preflight_scalar(
        AND EXISTS (SELECT 1 FROM campus_routes r WHERE r.office_code = o.code)"
 );
 preflight_line("INFO", "Walking routes: " . $routedOffices . " of " . $activeOffices
-    . " office(s) have one (record them in Campus Map > Routes).");
+    . " office(s) have one (record them in Campus map, on each office's page).");
 $directedOffices = (int) preflight_scalar(
     $conn,
     "SELECT COUNT(*) FROM offices o
@@ -285,7 +285,7 @@ $directedOffices = (int) preflight_scalar(
        )"
 );
 preflight_line("INFO", "Directions inside buildings: " . $directedOffices . " of " . $activeOffices
-    . " office(s) have them (write them in Campus Map > Inside).");
+    . " office(s) have them (write them in Campus map, on each office's page).");
 
 // Background jobs: anything left waiting means the scheduler is not running.
 $stuckEmails = (int) preflight_scalar($conn, "SELECT COUNT(*) FROM outbound_emails WHERE status = 'queued' AND created_at < NOW() - INTERVAL 10 MINUTE");

@@ -8,7 +8,10 @@ The hosted server imports it by itself.
 
 ## What the administrator writes
 
-**Campus Map > Inside**, one department at a time. Only administrators can open it.
+In **Campus map**, open the department: **Inside the building** is step 3 on its page (**Write
+directions**, **Continue** or **Edit directions**). The form takes the map's place, and the panel
+beside it shows what is done (pin, route, floor, description, steps). Only administrators can open
+it.
 
 - **Where it is:** building, floor, and room (optional). Saving also sets the department's
   location in the Department Directory, so every screen names the office the same way. Once a
@@ -19,8 +22,9 @@ The hosted server imports it by itself.
   door to the office door, with an optional photo. **Add a step** drafts a sentence from the
   fields above; **Copy from** starts from another department in the same building.
 
-The phone beside the form shows what the visitor will see, and **Hear it read aloud** reads it.
-A department shows as ready when it has a building, a floor, and a description or steps. Photos
+The phone in the panel shows what the visitor will see, and **Hear it read aloud** reads it.
+**Cancel**, or leaving for another screen, asks first when something isn't saved. A department
+shows as ready when it has a building, a floor, and a description or steps. Photos
 are shrunk in the browser to 1280 pixels (which also removes their hidden location data) and sent
 with **Save directions**, so an abandoned edit leaves nothing on the server. They are kept in
 `uploads/directions`, on the persistent `/data` volume when hosted. Hold the phone sideways:
@@ -68,7 +72,7 @@ on-screen ones.
 
 | File | Purpose |
 |---|---|
-| `phone_tracker/campus_inside_editor.js` | The Inside tab |
+| `phone_tracker/campus_inside_editor.js` | Inside the building: step 3 on an office's page in Campus map |
 | `phone_tracker/admin_office_directions.php` | Loads and saves directions and photos (administrators only) |
 | `phone_tracker/office_directions_service.php` | The rules, shared with the visitor API |
 | `phone_tracker/api/v1/campus_map.php` | Sends each stop's directions to the app |
@@ -86,8 +90,8 @@ on-screen ones.
 `OfficeDirectionsTest`, `GuidanceEngineTest` and `RouteGuidanceTest` check the sentences and
 when GPS asks. On a phone:
 
-1. In Campus Map > Inside, write directions for a department with a pin, with two or three steps
-   and a photo. Make sure it has an active Office Personnel account.
+1. In Campus map, open a department with a pin and write its directions inside the building,
+   with two or three steps and a photo. Make sure it has an active Office Personnel account.
 2. Book a visit there. The pass shows the place, and **How to find it** opens the steps.
 3. Have Security scan the pass, and walk to the pin. The banner says the building is just ahead,
    and the card opens and is read aloud.

@@ -10193,7 +10193,7 @@ html.has-expanded-map body {
 
 .inside-editor h3 small,
 .inside-where small {
-    color: #737d89;
+    color: var(--ofc-muted);
     font-size: 12px;
     font-weight: 500;
 }
@@ -10212,7 +10212,7 @@ html.has-expanded-map body {
 
 .inside-count {
     margin: 3px 0 0;
-    color: #737d89;
+    color: var(--ofc-muted);
     font-size: 11px;
     text-align: right;
 }
@@ -17023,20 +17023,1307 @@ table.adm-otable {
     height: 15px;
 }
 
-.adm-campus:not([hidden]) {
+/* ---------- Campus map editor (2026-12-11, "Concept A") ----------
+   campus_setup.js, campus_routes_editor.js, campus_inside_editor.js. The map fills the window
+   beside one panel that goes from the campus overview to one office's three steps. It sits
+   outside .ofc-main, so the shared rules don't reach the map; it uses the same "ofc-" buttons,
+   chips and colours. */
+
+body[data-adm-view="campus"] .adm-main {
+    padding-bottom: 20px;
+}
+
+.ce-page {
+    max-width: 1180px;
+    margin: 0 auto;
+}
+
+.ce-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+}
+
+.ce-phone-note {
+    display: none;
+}
+
+/* The map beside the panel, filling the window */
+.ce-layout {
     display: grid;
+    height: calc(100vh - 192px);
+    height: calc(100dvh - 192px);
+    min-height: 500px;
+    /* 392 px: wide enough for two step buttons side by side ("Record by walking" needs 158 px) */
+    grid-template-columns: minmax(0, 1fr) 392px;
     gap: 16px;
 }
 
-.adm-campus > .adm-pane {
-    width: 100%;
+/* Full view (CampusMap.addExpandControl): the map and the panel fill the browser window. */
+.ce-layout.is-map-expanded {
+    padding: 12px;
+    background: var(--ofc-bg);
 }
 
-/* The map editor keeps the page's original spacing: the shared rules above don't reach it. */
-.adm-campus .campus-view {
+.ce-stage {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+}
+
+.ce-map {
+    /* Leaflet's own layers stay inside the map, under the page's top bar. */
+    isolation: isolate;
+    height: 100%;
+    border: 1px solid var(--ofc-line);
+    border-radius: 16px;
+    background: #eef2f6;
+}
+
+.ce-map.is-picking,
+.ce-map.is-picking .leaflet-interactive,
+.ce-map.is-picking .leaflet-marker-icon {
+    cursor: crosshair;
+}
+
+.ce-legend {
+    position: absolute;
+    z-index: 2;
+    bottom: 12px;
+    left: 12px;
+    display: flex;
+    gap: 12px;
+    padding: 6px 10px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 1px 4px rgba(17, 42, 71, 0.12);
+    color: var(--ofc-text);
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+.ce-legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.ce-legend i {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border: 2px solid #ffffff;
+    border-radius: 50%;
+    box-shadow: 0 0 0 1px rgba(17, 42, 71, 0.25);
+}
+
+.ce-legend i.is-office {
+    border-radius: 50% 50% 50% 0;
+    background: #0755b5;
+    transform: rotate(-45deg);
+}
+
+.ce-legend i.is-gate {
+    background: #159969;
+}
+
+.ce-legend i.is-route {
+    width: 16px;
+    height: 4px;
+    border: 0;
+    border-radius: 2px;
+    background: #7048e8;
+    box-shadow: none;
+}
+
+/* What a click on the map does right now, and how to stop. */
+.ce-banner {
+    position: absolute;
+    z-index: 3;
+    top: 12px;
+    left: 50%;
+    display: flex;
+    width: max-content;
+    max-width: calc(100% - 120px);
+    align-items: center;
+    gap: 10px 14px;
+    flex-wrap: wrap;
+    padding: 10px 12px 10px 14px;
+    border: 1px solid #bcd2f1;
+    border-radius: 14px;
+    background: #ffffff;
+    box-shadow: 0 10px 28px rgba(17, 42, 71, 0.2);
+    color: var(--ofc-text);
+    font-size: 13px;
+    line-height: 1.4;
+    transform: translateX(-50%);
+}
+
+.ce-banner-text {
+    display: grid;
+    min-width: 0;
+    gap: 1px;
+}
+
+.ce-banner-text b {
+    color: var(--ofc-ink);
+    font-size: 13.5px;
+}
+
+.ce-banner-text small {
+    color: var(--ofc-muted);
+    font-size: 12px;
+}
+
+.ce-banner-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.ce-banner-count {
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--ofc-blue-soft);
+    color: var(--ofc-blue);
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.ce-banner .ofc-btn.is-small {
+    min-height: 34px;
+}
+
+.ce-kbd {
+    padding: 1px 6px;
+    border: 1px solid #c9d2de;
+    border-bottom-width: 2px;
+    border-radius: 5px;
+    color: var(--ofc-ink);
+    font: 600 11px "Cascadia Mono", Consolas, monospace;
+}
+
+/* The panel */
+.ce-panel {
+    display: flex;
+    min-height: 0;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid var(--ofc-line);
+    border-radius: 16px;
+    background: #ffffff;
+}
+
+.ce-scroll {
+    display: grid;
+    min-height: 0;
+    flex: 1;
+    align-content: start;
+    gap: 16px;
+    overflow-y: auto;
+    padding: 16px;
+    overscroll-behavior: contain;
+}
+
+.ce-ph {
+    display: grid;
+    gap: 6px;
+}
+
+.ce-ph h2 {
+    margin: 0;
+    color: var(--ofc-ink);
+    font-size: 18px;
+    line-height: 1.25;
+}
+
+.ce-ph p {
+    margin: 0;
+    color: var(--ofc-muted);
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+.ce-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.office-page .ce-back {
+    display: inline-flex;
+    width: max-content;
+    align-items: center;
+    gap: 2px;
+    margin: -4px 0 0 -6px;
+    padding: 4px 8px 4px 2px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--ofc-blue);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.office-page .ce-back:hover {
+    background: var(--ofc-blue-soft);
+}
+
+.ce-back svg,
+.ce-row svg.ce-chev,
+.ce-orow svg.ce-chev {
+    width: 18px;
+    height: 18px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.ce-group {
+    display: grid;
+    gap: 6px;
+}
+
+.ce-gh-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.ce-gh {
+    margin: 0;
+    color: var(--ofc-muted);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.ce-gh-note {
+    color: var(--ofc-muted);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+/* A line to open: Boundary, Gates, the arrow settings. */
+.office-page .ce-row {
+    display: grid;
     width: 100%;
-    max-width: 1180px;
-    margin: 0 auto;
+    grid-template-columns: 30px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 8px 9px 10px;
+    border: 1px solid var(--ofc-line);
+    border-radius: 12px;
+    background: #ffffff;
+    color: var(--ofc-muted);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.office-page .ce-row:hover,
+.office-page .ce-orow:hover {
+    border-color: #bcd2f1;
+    background: #f7faff;
+}
+
+.ce-row-text {
+    display: grid;
+    min-width: 0;
+    gap: 1px;
+}
+
+.ce-row-text b,
+.ce-orow-name {
+    overflow: hidden;
+    color: var(--ofc-ink);
+    font-size: 14px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ce-row-text small {
+    overflow: hidden;
+    color: var(--ofc-muted);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ce-ico {
+    display: grid;
+    width: 30px;
+    height: 30px;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--ofc-gray-bg);
+    color: var(--ofc-gray);
+}
+
+.ce-ico svg {
+    width: 17px;
+    height: 17px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.ce-ico.is-ok {
+    background: var(--ofc-green-bg);
+    color: var(--ofc-green);
+}
+
+.ce-ico.is-todo {
+    background: var(--ofc-amber-bg);
+    color: var(--ofc-amber);
+}
+
+.ce-ico.is-plain {
+    background: var(--ofc-blue-soft);
+    color: var(--ofc-blue);
+}
+
+/* Offices: what each one still needs */
+.ce-tools {
+    display: grid;
+    gap: 8px;
+}
+
+.ce-filter {
+    display: flex;
+    gap: 6px;
+}
+
+.office-page .ce-filter button {
+    display: inline-flex;
+    height: 32px;
+    align-items: center;
+    gap: 5px;
+    padding: 0 11px;
+    border: 1px solid var(--ofc-line);
+    border-radius: 999px;
+    background: #ffffff;
+    color: var(--ofc-text);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.ce-filter button span {
+    color: var(--ofc-muted);
+}
+
+.office-page .ce-filter button.is-active {
+    border-color: var(--ofc-blue);
+    background: var(--ofc-blue);
+    color: #ffffff;
+}
+
+.ce-filter button.is-active span {
+    color: #dbe8fb;
+}
+
+.ce-find {
+    display: flex;
+    height: 38px;
+    align-items: center;
+    gap: 8px;
+    padding: 0 10px;
+    border: 1.5px solid #c9d2de;
+    border-radius: 10px;
+    background: #ffffff;
+}
+
+.ce-find:focus-within {
+    border-color: var(--ofc-blue);
+    box-shadow: 0 0 0 3px rgba(7, 85, 181, 0.14);
+}
+
+.ce-find svg {
+    width: 17px;
+    height: 17px;
+    flex: none;
+    fill: none;
+    stroke: var(--ofc-muted);
+    stroke-width: 2;
+}
+
+.office-page .ce-find input {
+    width: 100%;
+    min-width: 0;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    box-shadow: none;
+    color: var(--ofc-ink);
+    font: inherit;
+    /* After "font: inherit", which would reset them */
+    font-size: 13.5px;
+    font-weight: 400;
+}
+
+.ce-olist {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+/* "Place the 2 missing pins": one click each; the bar on the map names the office first */
+.office-page .ce-quick {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 8px;
+    padding: 8px 12px;
+    border: 1.5px dashed #b8c7dc;
+    border-radius: 12px;
+    background: #f7f9fc;
+    color: var(--ofc-blue);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.office-page .ce-quick:hover {
+    border-color: var(--ofc-blue);
+    background: #eef4fd;
+}
+
+.ce-quick svg.ce-btn-ico {
+    width: 18px;
+    height: 18px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.ce-quick b {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.ce-quick small {
+    display: block;
+    color: var(--ofc-muted);
+    font-size: 11.5px;
+}
+
+.office-page .ce-orow {
+    display: grid;
+    width: 100%;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 8px;
+    padding: 9px 8px 10px 12px;
+    border: 1px solid var(--ofc-line);
+    border-radius: 12px;
+    background: #ffffff;
+    color: var(--ofc-muted);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+/* The office the next map click pins */
+.office-page .ce-orow.is-now {
+    border-color: var(--ofc-blue);
+    background: #eef4fd;
+    box-shadow: 0 0 0 2px rgba(7, 85, 181, 0.12);
+}
+
+.ce-orow svg.ce-chev {
+    grid-row: span 2;
+}
+
+/* An office no longer in the directory that still has a pin or a route */
+.ce-archived {
+    margin-left: 4px;
+    color: var(--ofc-muted);
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+.ce-need {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.ce-need span {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 8px 2px 5px;
+    border-radius: 999px;
+    background: var(--ofc-gray-bg);
+    color: var(--ofc-gray);
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+.ce-need span svg {
+    width: 13px;
+    height: 13px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.ce-need span.is-done {
+    background: var(--ofc-green-bg);
+    color: var(--ofc-green);
+}
+
+/* Small green chip text: a darker green, 5.5:1 on the pale green (the shared green is 3.96:1) */
+.ce-page .ofc-chip.is-green,
+.ce-page .ce-need span.is-done {
+    color: #08703f;
+}
+
+.ce-empty {
+    margin: 0;
+    padding: 18px 12px;
+    border: 1px dashed #c9d2de;
+    border-radius: 12px;
+    color: var(--ofc-muted);
+    font-size: 13px;
+    text-align: center;
+}
+
+/* The map or the directions could not be loaded */
+.ce-empty.is-error {
+    display: grid;
+    justify-items: center;
+    gap: 10px;
+    border-color: #f1b5b5;
+    background: var(--ofc-red-bg);
+    color: var(--ofc-red);
+}
+
+.ce-empty.is-error p {
+    margin: 0;
+}
+
+/* An unfinished route kept in this browser, to continue */
+.ce-resume {
+    display: grid;
+    gap: 6px;
+    padding: 10px 12px;
+    border: 1px solid var(--ofc-amber-line);
+    border-radius: 12px;
+    background: var(--ofc-amber-bg);
+    color: var(--ofc-text);
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+.ce-resume b {
+    color: var(--ofc-ink);
+    font-size: 13px;
+}
+
+.ce-resume .ce-actions {
+    margin-top: 2px;
+}
+
+/* One office: pin, route, inside */
+.ce-steps {
+    display: grid;
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.ce-step {
+    display: grid;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--ofc-line);
+    border-radius: 14px;
+}
+
+.ce-step.is-active {
+    border-color: #9cbcea;
+    box-shadow: 0 0 0 3px rgba(7, 85, 181, 0.1);
+}
+
+.ce-step-head {
+    display: grid;
+    grid-template-columns: 26px minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 10px;
+}
+
+.ce-num {
+    display: grid;
+    width: 26px;
+    height: 26px;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--ofc-gray-bg);
+    color: var(--ofc-gray);
+    font-size: 12.5px;
+    font-weight: 700;
+}
+
+.ce-num svg {
+    width: 15px;
+    height: 15px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.ce-step.is-done .ce-num {
+    background: var(--ofc-green-bg);
+    color: var(--ofc-green);
+}
+
+.ce-step-head h3 {
+    margin: 2px 0 0;
+    color: var(--ofc-ink);
+    font-size: 14px;
+    line-height: 1.3;
+}
+
+.ce-step-head p,
+.ce-step-note {
+    margin: 2px 0 0;
+    color: var(--ofc-muted);
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+.ce-step-note b {
+    color: var(--ofc-text);
+}
+
+.ce-actions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+    gap: 8px;
+}
+
+.office-page .ce-actions .ofc-btn.is-small {
+    min-height: 40px;
+    padding: 5px 8px;
+    line-height: 1.2;
+    white-space: normal;
+}
+
+.office-page .ofc-btn svg.ce-btn-ico {
+    width: 17px;
+    height: 17px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.office-page .ce-textbtn {
+    padding: 4px 2px;
+    border: 0;
+    background: none;
+    color: var(--ofc-blue);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.office-page .ce-textbtn:hover {
+    text-decoration: underline;
+}
+
+.office-page .ce-textbtn.is-danger {
+    color: var(--ofc-red);
+}
+
+.ce-inline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 14px;
+}
+
+.ce-routes {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.ce-route {
+    display: grid;
+    grid-template-columns: 4px minmax(0, 1fr);
+    gap: 10px;
+    padding: 9px 10px 8px 8px;
+    border-radius: 10px;
+    background: var(--ofc-bg);
+}
+
+/* The route drawn strongest on the map, when the office has more than one */
+.ce-route.is-shown {
+    background: var(--ofc-blue-soft);
+    box-shadow: inset 0 0 0 1px #bcd2f1;
+}
+
+.ce-route > i {
+    border-radius: 2px;
+}
+
+.ce-route b {
+    display: block;
+    color: var(--ofc-ink);
+    font-size: 13px;
+}
+
+.ce-route small {
+    display: block;
+    color: var(--ofc-muted);
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.ce-route .ce-inline {
+    margin-top: 2px;
+}
+
+.ce-quote {
+    margin: 0;
+    padding: 8px 10px;
+    border-left: 3px solid #c9d2de;
+    border-radius: 0 8px 8px 0;
+    background: var(--ofc-bg);
+    color: var(--ofc-text);
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+.ce-next {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding-top: 12px;
+    border-top: 1px solid var(--ofc-line);
+    color: var(--ofc-muted);
+    font-size: 12.5px;
+}
+
+/* Finding the admin's position (GPS) */
+.ce-gps {
+    display: grid;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px solid #bfd3f3;
+    border-radius: 12px;
+    background: #f3f7fd;
+    color: #33475b;
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+.ce-gps b {
+    color: #1d3557;
+    font-size: 13px;
+}
+
+.ce-meter {
+    height: 6px;
+    overflow: hidden;
+    border-radius: 3px;
+    background: #dbe6f6;
+}
+
+.ce-meter i {
+    display: block;
+    height: 100%;
+    border-radius: 3px;
+    background: var(--ofc-blue);
+    transition: width 0.3s;
+}
+
+/* Forms in the panel */
+.ce-field {
+    display: grid;
+    gap: 5px;
+    color: var(--ofc-text);
+    font-size: 12.5px;
+    font-weight: 600;
+}
+
+.office-page .ce-field input,
+.office-page .ce-field select {
+    width: 100%;
+    height: 40px;
+    margin: 0;
+    padding: 0 11px;
+    border: 1.5px solid #c9d2de;
+    border-radius: 10px;
+    background: #ffffff;
+    color: var(--ofc-ink);
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 400;
+}
+
+.office-page .ce-field input:focus,
+.office-page .ce-field select:focus {
+    border-color: var(--ofc-blue);
+    outline: 0;
+    box-shadow: 0 0 0 3px rgba(7, 85, 181, 0.14);
+}
+
+.ce-field small {
+    color: var(--ofc-muted);
+    font-size: 12px;
+    font-weight: 400;
+}
+
+.ce-error {
+    margin: 0;
+    color: var(--ofc-red);
+    font-size: 12.5px;
+    font-weight: 600;
+}
+
+.ce-check {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    color: var(--ofc-text);
+    font-size: 12.5px;
+    line-height: 1.45;
+    cursor: pointer;
+}
+
+.office-page .ce-check input {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    margin: 2px 0 0;
+    accent-color: var(--ofc-blue);
+}
+
+.ce-stats {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+}
+
+.ce-stats div {
+    display: grid;
+    gap: 1px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--ofc-bg);
+}
+
+.ce-stats span {
+    color: var(--ofc-muted);
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+.ce-stats strong {
+    color: var(--ofc-ink);
+    font-size: 16px;
+}
+
+.ce-stats strong.is-good {
+    color: var(--ofc-green);
+}
+
+.ce-stats strong.is-fair {
+    color: var(--ofc-amber);
+}
+
+.ce-stats strong.is-weak {
+    color: var(--ofc-red);
+}
+
+.ce-warn {
+    display: grid;
+    gap: 4px;
+    margin: 0;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--ofc-amber-bg);
+    color: var(--ofc-amber);
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+ul.ce-warn {
+    padding-left: 28px;
+}
+
+.ce-rec-dot {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    margin-right: 6px;
+    border-radius: 50%;
+    background: var(--ofc-red);
+    animation: ce-blink 1.2s infinite;
+}
+
+.ce-rec-dot.is-paused {
+    background: var(--ofc-amber);
+    animation: none;
+}
+
+@keyframes ce-blink {
+    50% {
+        opacity: 0.25;
+    }
+}
+
+.office-page .ofc-btn.ce-big {
+    min-height: 52px;
+    font-size: 15px;
+}
+
+/* Visitor arrow settings */
+.ce-values {
+    display: grid;
+    gap: 6px;
+}
+
+.ce-value {
+    display: grid;
+    gap: 6px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--ofc-bg);
+}
+
+.ce-value-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    color: var(--ofc-ink);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.ce-value-head strong {
+    color: var(--ofc-blue);
+    font-size: 15px;
+}
+
+.ce-value small {
+    color: var(--ofc-muted);
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.ce-value input[type="range"] {
+    width: 100%;
+    accent-color: var(--ofc-blue);
+}
+
+/* Unsaved changes, always in sight */
+.ce-savebar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px 10px 14px;
+    border-top: 1px solid var(--ofc-amber-line);
+    background: var(--ofc-amber-bg);
+}
+
+.ce-savebar-text {
+    display: grid;
+    min-width: 0;
+    gap: 1px;
+}
+
+.ce-savebar-text b {
+    color: var(--ofc-ink);
+    font-size: 13px;
+}
+
+.ce-savebar-text small {
+    overflow: hidden;
+    color: var(--ofc-amber);
+    font-size: 11.5px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Why the save failed: shown whole, in red */
+.ce-savebar-text small.is-error {
+    color: var(--ofc-red);
+    white-space: normal;
+}
+
+/* ...across the whole bar, with Discard and Save map on a row under it */
+.ce-savebar.is-error .ce-savebar-text {
+    grid-column: 1 / -1;
+}
+
+.ce-savebar.is-error #ceDiscardBtn {
+    grid-column: 2;
+}
+
+.ce-savebar .ofc-btn.is-quiet {
+    background: transparent;
+}
+
+/* The Admin toast rises above the save bar, so it never covers Save map */
+body[data-adm-view="campus"]:has(.ce-savebar:not([hidden])) .office-toast,
+body[data-adm-view="campus"]:has(.ce-savebar:not([hidden])) .office-toast[popover] {
+    bottom: 92px;
+}
+
+/* Directions inside the building: the form takes the map's place */
+.ce-inside {
+    position: absolute;
+    z-index: 4;
+    inset: 0;
+    overflow-y: auto;
+    border-radius: 16px;
+}
+
+.ce-inside .inside-editor {
+    min-height: 100%;
+    margin: 0;
+}
+
+/* Cancel beside Save directions: the same size */
+.office-page .ce-inside .inside-foot .ofc-btn {
+    font-size: 13px;
+}
+
+.ce-preview {
+    display: grid;
+    gap: 10px;
+}
+
+/* Pins on the map */
+.ce-pin {
+    transition: opacity 0.15s;
+}
+
+.ce-pin.is-dim {
+    opacity: 0.45;
+}
+
+.ce-pin.is-selected span {
+    box-shadow: 0 0 0 4px rgba(7, 85, 181, 0.28), 0 1px 4px rgba(20, 35, 55, 0.45);
+}
+
+.ce-pin.is-hot span {
+    box-shadow: 0 0 0 5px rgba(255, 212, 59, 0.85), 0 1px 4px rgba(20, 35, 55, 0.45);
+}
+
+.ce-pin.is-draggable {
+    cursor: move;
+}
+
+.ce-label.leaflet-tooltip {
+    padding: 3px 8px;
+    border: 0;
+    border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(17, 42, 71, 0.22);
+    color: var(--ofc-ink);
+    font: 600 12px var(--font-ui);
+}
+
+.ce-label.is-gate.leaflet-tooltip {
+    color: #0b6b48;
+}
+
+.ce-panel button:focus-visible,
+.ce-banner button:focus-visible {
+    outline: 3px solid rgba(7, 85, 181, 0.45);
+    outline-offset: 2px;
+}
+
+/* Tablets: the map above the panel */
+@media (max-width: 1050px) {
+    .ce-layout {
+        height: auto;
+        grid-template-columns: 1fr;
+    }
+
+    .ce-stage {
+        height: 460px;
+    }
+
+    .ce-panel {
+        overflow: visible;
+    }
+
+    .ce-scroll {
+        overflow: visible;
+    }
+
+    .ce-savebar {
+        position: sticky;
+        bottom: 0;
+        border-radius: 0 0 16px 16px;
+    }
+
+    .ce-inside {
+        position: static;
+    }
+
+    .ce-stage.is-inside {
+        height: auto;
+    }
+
+    .ce-stage.is-inside .ce-map,
+    .ce-stage.is-inside .ce-legend {
+        display: none;
+    }
+
+    /* Full view: the map on top, the panel scrolls below it */
+    .ce-layout.is-map-expanded {
+        overflow-y: auto;
+        align-content: start;
+    }
+
+    .ce-layout.is-map-expanded .ce-stage {
+        height: 55vh;
+        height: 55dvh;
+    }
+}
+
+/* Phones */
+@media (max-width: 720px) {
+    body[data-adm-view="campus"] .adm-main {
+        padding: 14px 12px calc(96px + env(safe-area-inset-bottom));
+    }
+
+    /* One button per row on a phone: full labels, bigger targets for a thumb */
+    .ce-actions {
+        grid-template-columns: 1fr;
+    }
+
+    .ce-head {
+        margin-bottom: 10px;
+    }
+
+    .ce-head .ofc-title {
+        font-size: 22px;
+    }
+
+    .ce-phone-note {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        margin: 0 0 10px;
+        padding: 9px 12px;
+        border-radius: 12px;
+        background: var(--ofc-blue-soft);
+        color: #1d3557;
+        font-size: 12.5px;
+        line-height: 1.45;
+    }
+
+    .ce-phone-note svg {
+        width: 18px;
+        height: 18px;
+        flex: none;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+    }
+
+    .ce-layout {
+        gap: 10px;
+    }
+
+    .ce-stage {
+        height: 46vh;
+        min-height: 300px;
+    }
+
+    .ce-legend {
+        display: none;
+    }
+
+    .ce-banner {
+        top: 8px;
+        width: calc(100% - 16px);
+        max-width: calc(100% - 16px);
+        padding: 9px 10px;
+    }
+
+    .ce-savebar {
+        position: fixed;
+        z-index: 1250;
+        right: 10px;
+        bottom: calc(76px + env(safe-area-inset-bottom));
+        left: 10px;
+        border: 1px solid var(--ofc-amber-line);
+        border-radius: 14px;
+        box-shadow: 0 10px 28px rgba(17, 42, 71, 0.22);
+    }
+
+    /* The save bar floats over the end of the page: leave room to scroll past it */
+    body[data-adm-view="campus"]:has(.ce-savebar:not([hidden])) .adm-main {
+        padding-bottom: calc(160px + env(safe-area-inset-bottom));
+    }
+
+    body[data-adm-view="campus"]:has(.ce-savebar:not([hidden])) .office-toast,
+    body[data-adm-view="campus"]:has(.ce-savebar:not([hidden])) .office-toast[popover] {
+        bottom: calc(146px + env(safe-area-inset-bottom));
+    }
+
+    /* Full view hides the menu bar, so the save bar goes to the bottom */
+    .ce-layout.is-map-expanded .ce-savebar {
+        bottom: calc(10px + env(safe-area-inset-bottom));
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ce-rec-dot {
+        animation: none;
+    }
+
+    .ce-meter i {
+        transition: none;
+    }
 }
 
 /* ---------- Sheets ---------- */

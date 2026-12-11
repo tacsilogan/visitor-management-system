@@ -234,7 +234,10 @@
         }, 4200);
     }
 
-    const NO_CONNECTION = "Couldn't reach the server. Check your connection and try again.";
+    // The campus map editor (campus_setup.js) shows its messages here too.
+    window.AdminToast = toast;
+
+    const NO_CONNECTION ="Couldn't reach the server. Check your connection and try again.";
 
     /** GET or POST JSON. A session that ended sends the page to the sign-in page (auth.js). */
     async function api(url, body, options) {
@@ -1202,25 +1205,13 @@
 
     /* ---------- Campus map checklist ---------- */
 
+    /** The campus map's header: how many of the 5 setup steps are done. The editor itself shows the rest. */
     function renderCampusChecklist() {
         const setup = S.overview.campus_setup;
         const chip = byId("admCampusChip");
         chip.className = "ofc-chip adm-dotchip " + (setup.done === setup.total ? "is-green" : "is-amber");
         chip.innerHTML = "<i></i>" + setup.done + " of " + setup.total + " steps done";
-        const modes = { boundary: "boundary", gates: "gates", pins: "offices", routes: "routes", inside: "inside" };
-        byId("admCampusChecks").innerHTML = setup.steps.map(function (step) {
-            const label = step.total !== undefined ? step.label + " · " + step.count + " of " + step.total : step.label;
-            return '<li><span class="' + (step.done ? "ok" : "no") + '">' + (step.done ? ICON.check : ICON.dot) + "</span>"
-                + "<span><b>" + esc(label) + '</b><br><small class="ofc-note">' + esc(step.detail) + "</small></span>"
-                + '<button class="ofc-btn is-small' + (step.done ? " is-quiet" : "") + '" type="button" data-campus-step="' + modes[step.key] + '">' + (step.done ? "Open" : "Next") + "</button></li>";
-        }).join("");
-        const list = activeOffices();
-        const mark = function (done) { return done ? '<td class="y">✓</td>' : '<td class="n">–</td>'; };
-        byId("admCampusTable").innerHTML = list.length
-            ? "<thead><tr><th>Office</th><th>Pin</th><th>Route</th><th>Inside</th></tr></thead><tbody>" + list.map(function (office) {
-                return "<tr><td>" + esc(office.name) + "</td>" + mark(office.setup.pin) + mark(office.setup.route) + mark(office.setup.inside) + "</tr>";
-            }).join("") + "</tbody>"
-            : "";
+        chip.title = setup.steps.filter(function (step) { return !step.done; }).map(function (step) { return step.label; }).join(" · ");
     }
 
     function renderMenuNotes() {
@@ -1262,7 +1253,7 @@
                 } else if (step[0] === "staff") {
                     button = '<button class="ofc-btn is-small" type="button" data-add-person="' + esc(code) + '">Add</button>';
                 } else if (step[0] === "route") {
-                    button = '<button class="ofc-btn is-small" type="button" data-campus-step="routes">Record</button>';
+                    button = '<button class="ofc-btn is-small" type="button" data-campus-step="routes" data-campus-office="' + esc(code) + '">Record</button>';
                 } else {
                     button = '<button class="ofc-btn is-small" type="button" data-wizard="' + esc(code) + '" data-wizard-step="' + (step[0] === "pin" ? 3 : 4) + '">Set up</button>';
                 }
@@ -2243,7 +2234,7 @@
                     + '<label class="ofc-field"><span>Floor</span><select id="admWzFloor">' + floorOptions(draft.floor) + "</select></label></div>"
                     + '<label class="ofc-field"><span>Room (optional)</span><input id="admWzRoom" maxlength="30" value="' + esc(draft.room) + '"></label>'
                     + '<label class="ofc-field"><span>Description for visitors</span><textarea id="admWzMessage" rows="3" maxlength="160" placeholder="e.g. Enter the main door and turn left. Our office is the second door on the right.">' + esc(draft.message) + "</textarea></label>"
-                    + '<p class="ofc-note">Shown and read aloud in the app when visitors reach the building. Step-by-step photos can be added later in Campus map › Inside.</p>';
+                    + '<p class="ofc-note">Shown and read aloud in the app when visitors reach the building. Step-by-step photos can be added later in Campus map, on this office\'s page.</p>';
             },
             5: function () {
                 const name = office ? office.name : draft.name;
@@ -3602,20 +3593,20 @@
         }],
         ["[data-closure-change]", function (el) { openClosure(el.dataset.closureChange); }],
         ["[data-closure-reopen]", function (el) { reopenCampus(el.dataset.closureReopen); }],
+        // A setup step from elsewhere on the page opens the editor where that step is done.
         ["[data-campus-step]", function (el) {
             closeSheets();
             go("campus", { history: "push" });
-            const mode = el.dataset.campusStep;
-            window.setTimeout(function () {
-                const button = $("[data-campus-mode='" + mode + "']");
-                if (button) {
-                    button.click();
-                }
-                const editor = $(".campus-setup-layout");
-                if (editor) {
-                    editor.scrollIntoView({ behavior: "smooth", block: "start" });
-                }
-            }, 120);
+            const step = el.dataset.campusStep;
+            const code = el.dataset.campusOffice || "";
+            if (!window.CampusSetup) {
+                return;
+            }
+            if (step === "boundary" || step === "gates") {
+                window.CampusSetup.open(step);
+            } else {
+                window.CampusSetup.open(code ? "office" : "overview", code);
+            }
         }],
         ["[data-copy]", function (el) {
             UI.copyText(el.dataset.copy).then(function (ok) { toast(ok === false ? "Couldn't copy. Select it and copy it by hand." : "Copied.", ok === false ? "error" : "success"); });

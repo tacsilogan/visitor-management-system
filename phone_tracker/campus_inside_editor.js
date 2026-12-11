@@ -1,10 +1,17 @@
-// Admin Campus Map > Inside tab (INDOOR_DIRECTIONS.md): each department's building, floor and
-// room, a description for visitors, and the steps from the building door to the office door.
-// The phone beside the form shows what the visitor will see, and nothing reaches visitors until
-// Save directions. Photos are shrunk here, because the server has no image library, and they are
-// sent together with the save, so an abandoned edit leaves nothing on the server.
+// Admin › Campus map › an office's directions inside the building (step 3 on its page, in
+// campus_setup.js; INDOOR_DIRECTIONS.md): its building, floor and room, a description for visitors,
+// and the steps from the building door to the office door. The form takes the map's place; the
+// panel beside it shows what is done and a phone with what the visitor will see. Nothing reaches
+// visitors until Save directions. Photos are shrunk here, because the server has no image library,
+// and they are sent together with the save, so an abandoned edit leaves nothing on the server.
 (function () {
     "use strict";
+
+    const core = window.CampusSetup.core;
+    const S = core.S;
+    const el = core.el;
+    const esc = core.esc;
+    const plural = core.plural;
 
     const MAX_STEPS = 8;
     const GOOD_STEP_TEXT = 100;
@@ -13,12 +20,12 @@
     const PHOTO_LONGEST_SIDE = 1280;
     const PHOTO_MAX_BYTES = 450 * 1024;
     const FLOORS = ["Ground floor", "2nd floor", "3rd floor", "4th floor", "5th floor"];
-    /** Where the page stacks the panel above the form (matches style.css). */
-    const SMALL_SCREEN = "(max-width: 1050px)";
+    const QUICK_LABELS = ["Enter", "Stairs up", "Stairs down", "Elevator", "Turn left", "Turn right", "Go straight", "Office door"];
 
     const svg = function (path) {
         return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + path + '"/></svg>';
     };
+    // The visitor app's own icons, for the same phone preview.
     const ICON = {
         up: svg("M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z"),
         down: svg("M20 12l-1.41-1.41L13 16.17V4h-2v12.17l-5.58-5.59L4 12l8 8 8-8z"),
@@ -31,40 +38,28 @@
         nav: svg("M12 2 4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"),
     };
 
-    const state = {
-        started: false,
-        unavailable: "",
+    const I = {
+        loaded: false,
+        loading: false,
+        error: "",
+        // Every department's saved directions: code -> { building, floor, room, visitor_message, steps: [{ text, photo }] }.
         saved: {},
-        locations: {},
-        code: "",
+        // The office being edited, and its draft: steps are { text, photo, shown, blob }.
+        code: null,
         draft: null,
         dirty: false,
         saving: false,
         selected: 0,
-        previewMode: "near",
+        preview: "near",
+        message: "",
+        messageError: false,
+        // The form is drawn again only when its shape changes (a step added, a photo chosen), so typing keeps its place.
+        version: 0,
+        drawn: -1,
+        speaking: false,
     };
 
-    function el(id) {
-        return document.getElementById(id);
-    }
-
-    function escapeHtml(text) {
-        return String(text === null || text === undefined ? "" : text).replace(/[&<>"]/g, function (character) {
-            return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[character];
-        });
-    }
-
-    function officeName(code) {
-        return String(CampusSetup.officeNames()[code] || code).replace(" (archived)", "");
-    }
-
-    /** Departments in the order the directory lists them, without archived ones. */
-    function activeCodes() {
-        const names = CampusSetup.officeNames();
-        return Object.keys(names).filter(function (code) { return names[code].indexOf("(archived)") === -1; });
-    }
-
-    function blankDirections() {
+    function blank() {
         return { building: "", floor: "", room: "", visitor_message: "", steps: [] };
     }
 
@@ -76,23 +71,89 @@
         return hasWhere(directions) && Boolean(directions.visitor_message || directions.steps.length);
     }
 
-    function showMessage(text, isError) {
-        const box = el("insideMessage");
-        box.textContent = text || "";
-        box.hidden = !text;
-        box.classList.toggle("is-error", Boolean(isError));
-        box.classList.toggle("is-success", Boolean(text) && !isError);
+    function started(directions) {
+        return Boolean(directions && (directions.building || directions.floor || directions.room || directions.visitor_message || directions.steps.length));
     }
 
-    /* ---------- The draft being edited ---------- */
+    function officeName(code) {
+        return core.officeName(code);
+    }
 
-    function openDepartment(code) {
-        const saved = state.saved[code] || blankDirections();
-        state.code = code;
-        state.dirty = false;
-        state.selected = 0;
-        state.previewMode = "near";
-        state.draft = {
+    /* ---------- Loading ---------- */
+
+    async function load() {
+        if (I.loading) {
+            return;
+        }
+        I.loading = true;
+        I.error = "";
+        try {
+            const response = await fetch("admin_office_directions.php", { credentials: "same-origin", cache: "no-store" });
+            const data = await response.json();
+            if (!data || !data.success) {
+                throw new Error((data && data.message) || "The directions could not be loaded.");
+            }
+            I.saved = data.directions || {};
+            I.loaded = true;
+        } catch (error) {
+            I.error = error.message && error.message.indexOf("JSON") === -1 ? error.message : "The directions could not be loaded. Check the connection, then try again.";
+        }
+        I.loading = false;
+        if (S.screen !== "inside") {
+            core.render();
+        }
+    }
+
+    /* ---------- Step 3 on an office's page ---------- */
+
+    function insideStep(code) {
+        if (!I.loaded) {
+            return {
+                active: false,
+                chip: '<span class="ofc-chip">' + (I.error ? "Not loaded" : "Loading…") + "</span>",
+                body: I.error ? '<p class="ce-error" role="alert">' + esc(I.error) + '</p><div class="ce-inline"><button class="ce-textbtn" type="button" data-act="inside-retry">Try again</button></div>' : "",
+            };
+        }
+        const directions = I.saved[code];
+        if (directions && isReady(directions)) {
+            return {
+                active: false,
+                chip: '<span class="ofc-chip is-green">' + (directions.steps.length ? "Written" : "Description only") + "</span>",
+                body: '<p class="ce-step-note"><b>' + esc([directions.building, directions.floor, directions.room].filter(Boolean).join(" · ")) + "</b></p>"
+                    + (directions.visitor_message ? '<p class="ce-quote">' + esc(directions.visitor_message) + "</p>" : "")
+                    + '<p class="ce-step-note">' + (directions.steps.length
+                        ? plural(directions.steps.length, "step", "steps") + " from the door"
+                        : "No steps: visitors get the description, then “Are you at the office now?”") + "</p>"
+                    + '<div class="ce-inline"><button class="ce-textbtn" type="button" data-act="inside-open">Edit directions</button></div>',
+            };
+        }
+        if (started(directions)) {
+            return {
+                active: false,
+                chip: '<span class="ofc-chip is-amber">Not finished</span>',
+                body: '<p class="ce-step-note">' + esc([directions.building, directions.floor].filter(Boolean).join(" · ") || "Started")
+                    + (hasWhere(directions) ? ". Add a description or steps." : ". Add the building and floor.") + "</p>"
+                    + '<div class="ce-actions"><button class="ofc-btn is-small" type="button" data-act="inside-open">' + core.ICON.doorBtn + "Continue</button></div>",
+            };
+        }
+        return {
+            active: false,
+            chip: '<span class="ofc-chip">Not written</span>',
+            body: '<div class="ce-actions"><button class="ofc-btn is-small" type="button" data-act="inside-open">' + core.ICON.doorBtn + "Write directions</button></div>",
+        };
+    }
+
+    /* ---------- The draft ---------- */
+
+    async function open(code) {
+        const saved = I.saved[code] || blank();
+        I.code = code;
+        I.dirty = false;
+        I.selected = 0;
+        I.preview = "near";
+        I.message = "";
+        I.messageError = false;
+        I.draft = {
             building: saved.building,
             floor: saved.floor,
             room: saved.room,
@@ -101,70 +162,74 @@
                 return { text: step.text, photo: step.photo, shown: step.photo, blob: null };
             }),
         };
-        el("insideDepartment").value = code;
-        showMessage("");
-        renderAll();
+        I.version += 1;
+        // A route still being drawn may keep the admin where they are.
+        if (!(await core.go("inside", code))) {
+            I.draft = null;
+        }
+    }
+
+    /** Drops the draft (after Cancel, or after it was saved). */
+    function close() {
+        I.draft = null;
+        I.dirty = false;
+        I.message = "";
+        stopSpeaking();
     }
 
     function markChanged() {
-        state.dirty = true;
-        el("insideSavedNote").textContent = "Not saved";
-        renderChecklist();
-        renderPreview();
+        I.dirty = true;
+        I.message = "";
+        refresh();
     }
 
     /** What the visitor app would show now, with this draft. */
     function previewData() {
         return {
-            office: officeName(state.code),
-            building: state.draft.building.trim(),
-            floor: state.draft.floor,
-            room: state.draft.room.trim(),
-            message: state.draft.visitor_message.trim(),
-            steps: state.draft.steps,
+            office: officeName(I.code),
+            building: I.draft.building.trim(),
+            floor: I.draft.floor,
+            room: I.draft.room.trim(),
+            message: I.draft.visitor_message.trim(),
+            steps: I.draft.steps,
         };
     }
 
     /** The first draft of a sentence for a quick-add button, from the fields above. */
     function quickSteps() {
-        const draft = state.draft;
+        const draft = I.draft;
         const building = draft.building.trim();
         const floor = draft.floor || "next floor";
         const room = draft.room.trim();
         return [
-            ["Enter", "Enter through the main door" + (building ? " of " + building : "") + "."],
-            ["Stairs up", "Take the stairs up to the " + floor + "."],
-            ["Stairs down", "Take the stairs down to the " + floor + "."],
-            ["Elevator", "Take the elevator to the " + floor + "."],
-            ["Turn left", "Turn left."],
-            ["Turn right", "Turn right."],
-            ["Go straight", "Walk straight ahead."],
-            ["Office door", (room || "The office") + " is the door with the " + officeName(state.code) + " sign."],
+            "Enter through the main door" + (building ? " of " + building : "") + ".",
+            "Take the stairs up to the " + floor + ".",
+            "Take the stairs down to the " + floor + ".",
+            "Take the elevator to the " + floor + ".",
+            "Turn left.",
+            "Turn right.",
+            "Walk straight ahead.",
+            (room || "The office") + " is the door with the " + officeName(I.code) + " sign.",
         ];
     }
 
-    /* ---------- The phone preview, the same screens the app shows ---------- */
-
-    function join(parts) {
-        return parts.filter(Boolean).join(", ");
-    }
+    /* ---------- The phone preview: the same screens the app shows ---------- */
 
     function statusBar(onMap) {
         return '<div class="inside-statusbar' + (onMap ? " on-map" : "") + '"><span>2:14</span></div>';
     }
 
     function nearScreen(data) {
-        const hasSteps = data.steps.length > 0;
-        const title = data.floor ? escapeHtml(data.office) + " is on the " + escapeHtml(data.floor) : escapeHtml(data.office);
-        const where = join([data.building, data.room]);
+        const title = data.floor ? esc(data.office) + " is on the " + esc(data.floor) : esc(data.office);
+        const where = [data.building, data.room].filter(Boolean).join(", ");
         return '<div class="inside-mapbg"><img src="assets/images/inside-preview-map.svg" alt=""></div>' + statusBar(true)
             + '<div class="inside-banner"><span class="inside-banner-arrow">' + ICON.nav + "</span><strong>"
-            + escapeHtml(data.building || data.office) + " is just ahead</strong></div>"
+            + esc(data.building || data.office) + " is just ahead</strong></div>"
             + '<div class="inside-sheet"><span class="inside-handle"></span>'
             + '<div class="inside-sheet-head"><span class="inside-iconbox">' + ICON.building + "</span><div><strong>" + title + "</strong>"
-            + (where ? "<span>" + escapeHtml(where) + "</span>" : "") + "</div></div>"
-            + (data.message ? '<p class="inside-phone-message">' + escapeHtml(data.message) + "</p>" : "")
-            + '<p class="inside-phone-question">' + (hasSteps ? "Are you at the building now?" : "Are you at " + escapeHtml(data.office) + " now?") + "</p>"
+            + (where ? "<span>" + esc(where) + "</span>" : "") + "</div></div>"
+            + (data.message ? '<p class="inside-phone-message">' + esc(data.message) + "</p>" : "")
+            + '<p class="inside-phone-question">' + (data.steps.length ? "Are you at the building now?" : "Are you at " + esc(data.office) + " now?") + "</p>"
             + '<span class="inside-phone-button">Yes, I\'m here</span><span class="inside-phone-text">Not yet</span></div>';
     }
 
@@ -175,220 +240,233 @@
             return "<i" + (position <= index ? ' class="on"' : "") + "></i>";
         }).join("");
         return statusBar(false)
-            + '<div class="inside-appbar"><span class="inside-appbar-back">' + ICON.back + "</span><strong>To " + escapeHtml(data.office) + "</strong>"
+            + '<div class="inside-appbar"><span class="inside-appbar-back">' + ICON.back + "</span><strong>To " + esc(data.office) + "</strong>"
             + '<span class="inside-appbar-voice">' + ICON.volume + "</span></div>"
             + '<div class="inside-stepbody"><div class="inside-stepmeta"><span>Step ' + (index + 1) + " of " + data.steps.length + "</span>"
             + '<span class="inside-segments">' + segments + "</span></div>"
-            + (step.shown ? '<div class="inside-stepphoto"><img src="' + escapeHtml(step.shown) + '" alt=""></div>' : "")
-            + '<p class="inside-steptext">' + escapeHtml(step.text) + "</p>"
+            + (step.shown ? '<div class="inside-stepphoto"><img src="' + esc(step.shown) + '" alt=""></div>' : "")
+            + '<p class="inside-steptext">' + esc(step.text) + "</p>"
             + '<span class="inside-phone-hear">' + ICON.volume + "Hear again</span></div>"
-            + '<div class="inside-stepfoot">' + (last ? '<p class="inside-phone-question">Are you at ' + escapeHtml(data.office) + " now?</p>" : "")
+            + '<div class="inside-stepfoot">' + (last ? '<p class="inside-phone-question">Are you at ' + esc(data.office) + " now?</p>" : "")
             + '<div class="inside-steplinks"><span>I can\'t find it</span>' + (last ? "" : '<span class="is-quiet">I\'m already there</span>') + "</div>"
             + '<div class="inside-stepbuttons"><span class="inside-phone-outline">Back</span>'
-            + (last
-                ? '<span class="inside-phone-button is-green">' + ICON.check + "Yes, I'm here</span>"
-                : '<span class="inside-phone-button">Next</span>')
+            + (last ? '<span class="inside-phone-button is-green">' + ICON.check + "Yes, I'm here</span>" : '<span class="inside-phone-button">Next</span>')
             + "</div></div>";
     }
 
-    function renderPreview() {
-        const hasSteps = state.draft.steps.length > 0;
-        if (!hasSteps) {
-            state.previewMode = "near";
-        }
-        state.selected = Math.min(state.selected, Math.max(0, state.draft.steps.length - 1));
-        el("insidePreviewSteps").disabled = !hasSteps;
-        el("insidePreviewNear").classList.toggle("is-on", state.previewMode === "near");
-        el("insidePreviewSteps").classList.toggle("is-on", state.previewMode === "steps");
+    function phoneHtml() {
         const data = previewData();
-        el("insidePhone").innerHTML = '<div class="inside-phone"><div class="inside-phone-screen">'
-            + (state.previewMode === "near" ? nearScreen(data) : stepScreen(data, state.selected))
+        if (!data.steps.length) {
+            I.preview = "near";
+        }
+        I.selected = Math.min(I.selected, Math.max(0, data.steps.length - 1));
+        return '<div class="inside-phone"><div class="inside-phone-screen">'
+            + (I.preview === "near" ? nearScreen(data) : stepScreen(data, I.selected))
             + "</div></div>";
     }
 
-    /** The same words the app speaks near the building. */
-    function nearVoice(data) {
-        const parts = [];
-        if (data.building) {
-            parts.push(data.building + " is just ahead.");
-        }
-        parts.push(data.office + (data.floor ? " is on the " + data.floor : "") + (data.room ? ", " + data.room : "") + ".");
-        if (data.message) {
-            parts.push(data.message);
-        }
-        return parts.join(" ");
-    }
-
-    function hear() {
-        if (!window.speechSynthesis) {
-            showMessage("This browser cannot read aloud. The phone will.", true);
-            return;
-        }
-        const data = previewData();
-        const step = data.steps[state.selected];
-        const line = new SpeechSynthesisUtterance(state.previewMode === "near" || !step ? nearVoice(data) : step.text);
-        line.lang = "en-US";
-        window.speechSynthesis.cancel();
-        window.speechSynthesis.speak(line);
-    }
-
-    /* ---------- The form ---------- */
-
-    function renderCoverage() {
-        const codes = activeCodes();
-        const ready = codes.filter(function (code) { return state.saved[code] && isReady(state.saved[code]); });
-        el("insideCoverageTitle").textContent = "Directions for " + ready.length + " of " + codes.length + " department" + (codes.length === 1 ? "" : "s");
-        const chips = el("insideCoverageChips");
-        chips.replaceChildren();
-        codes.forEach(function (code) {
-            const chip = document.createElement("span");
-            const has = ready.indexOf(code) !== -1;
-            chip.className = "campus-route-chip" + (has ? " has-route inside-chip-ready" : "");
-            chip.textContent = (has ? "✓ " : "") + officeName(code);
-            chips.appendChild(chip);
-        });
-    }
-
-    function renderDepartmentSelect() {
-        const select = el("insideDepartment");
-        const current = state.code || select.value;
-        select.replaceChildren();
-        activeCodes().forEach(function (code) {
-            const option = document.createElement("option");
-            option.value = code;
-            option.textContent = officeName(code);
-            select.appendChild(option);
-        });
-        if (current && Array.prototype.some.call(select.options, function (option) { return option.value === current; })) {
-            select.value = current;
-        }
-    }
-
-    function renderChecklist() {
-        const draft = state.draft;
-        const pins = CampusSetup.officePins();
-        const routes = window.CampusRoutes ? window.CampusRoutes.countFor(state.code) : 0;
+    function checklistHtml() {
+        const draft = I.draft;
         const items = [
-            ["Pin", Boolean(pins[state.code])],
-            ["Route", routes > 0],
-            ["Floor", hasWhere(draft)],
+            ["Pin", Boolean(S.pins[I.code])],
+            ["Route", Number(core.status(I.code).route) > 0],
+            ["Floor", hasWhere({ building: draft.building.trim(), floor: draft.floor })],
             ["Description", Boolean(draft.visitor_message.trim())],
             ["Steps" + (draft.steps.length ? " (" + draft.steps.length + ")" : ""), draft.steps.length > 0],
         ];
-        el("insideChecklist").innerHTML = items.map(function (item) {
-            return '<li class="' + (item[1] ? "is-done" : "") + '"><i>' + (item[1] ? "✓" : "") + "</i>" + escapeHtml(item[0]) + "</li>";
-        }).join("");
-        const label = el("insideState");
-        const ready = isReady({
-            building: draft.building.trim(),
-            floor: draft.floor,
-            visitor_message: draft.visitor_message.trim(),
-            steps: draft.steps,
-        });
-        if (ready && draft.steps.length) {
-            label.textContent = "Ready for visitors";
-            label.className = "inside-state is-ready";
-        } else if (ready) {
-            label.textContent = "Ready, description only";
-            label.className = "inside-state is-part";
-        } else {
-            label.textContent = "Not set up yet";
-            label.className = "inside-state";
-        }
+        return '<ul class="inside-check">' + items.map(function (item) {
+            return '<li class="' + (item[1] ? "is-done" : "") + '"><i>' + (item[1] ? "✓" : "") + "</i>" + esc(item[0]) + "</li>";
+        }).join("") + "</ul>";
     }
 
-    function stepRow(step, index) {
-        const row = document.createElement("li");
-        row.className = "inside-step" + (index === state.selected ? " is-on" : "");
-        row.dataset.index = String(index);
-        const count = step.text.length;
-        row.innerHTML = '<span class="inside-step-n">' + (index + 1) + "</span>"
-            + '<label class="inside-photo' + (step.shown ? " has-photo" : "") + '">'
-            + (step.shown ? '<img src="' + escapeHtml(step.shown) + '" alt="Photo for step ' + (index + 1) + '">' : "")
-            + "<span>" + (step.shown ? "Change photo" : ICON.camera + "Add photo") + "</span>"
-            + '<input type="file" accept="image/*" aria-label="Photo for step ' + (index + 1) + '"></label>'
-            + '<div class="inside-step-copy"><textarea rows="2" maxlength="' + MAX_STEP_TEXT + '" aria-label="What to do in step ' + (index + 1) + '">' + escapeHtml(step.text) + "</textarea>"
-            + '<div class="inside-step-under">'
-            + (step.shown ? '<button class="inside-step-photo-remove" type="button" data-act="remove-photo">Remove photo</button>' : "<span></span>")
-            + '<span class="inside-step-count' + (count > GOOD_STEP_TEXT ? " is-long" : "") + '">' + stepCountText(count) + "</span></div></div>"
-            + '<div class="inside-step-tools">'
-            + '<button type="button" data-act="up" aria-label="Move step ' + (index + 1) + ' up"' + (index === 0 ? " disabled" : "") + ">" + ICON.up + "</button>"
-            + '<button type="button" data-act="down" aria-label="Move step ' + (index + 1) + ' down"' + (index === state.draft.steps.length - 1 ? " disabled" : "") + ">" + ICON.down + "</button>"
-            + '<button class="is-remove" type="button" data-act="remove" aria-label="Remove step ' + (index + 1) + '">' + ICON.remove + "</button></div>";
-        return row;
+    function stateLabel() {
+        const draft = I.draft;
+        const ready = isReady({ building: draft.building.trim(), floor: draft.floor, visitor_message: draft.visitor_message.trim(), steps: draft.steps });
+        if (ready && draft.steps.length) {
+            return ["Ready for visitors", "inside-state is-ready"];
+        }
+        return ready ? ["Ready, description only", "inside-state is-part"] : ["Not set up yet", "inside-state"];
+    }
+
+    /** The parts that follow the typing: what is done, the phone, the state, the save note. */
+    function refresh() {
+        if (S.screen !== "inside" || !I.draft) {
+            return;
+        }
+        const check = el("ceInCheck");
+        if (check) {
+            check.innerHTML = checklistHtml();
+        }
+        const phone = el("cePhone");
+        if (phone) {
+            phone.innerHTML = phoneHtml();
+        }
+        const label = el("ceInState");
+        if (label) {
+            const state = stateLabel();
+            label.textContent = state[0];
+            label.className = state[1];
+        }
+        const near = el("ceSegNear");
+        const steps = el("ceSegSteps");
+        if (near && steps) {
+            steps.disabled = !I.draft.steps.length;
+            near.classList.toggle("is-on", I.preview === "near");
+            steps.classList.toggle("is-on", I.preview === "steps");
+            near.setAttribute("aria-pressed", String(I.preview === "near"));
+            steps.setAttribute("aria-pressed", String(I.preview === "steps"));
+        }
+        const savedNote = el("ceInSaved");
+        if (savedNote) {
+            savedNote.textContent = I.saving ? "Saving…" : (I.dirty ? "Not saved" : "");
+        }
+        const note = el("ceInNote");
+        if (note) {
+            note.hidden = !directoryNote() || hasWhere({ building: I.draft.building.trim(), floor: I.draft.floor });
+        }
+        const message = el("ceInMsg");
+        if (message) {
+            message.textContent = I.message;
+            message.hidden = !I.message;
+            message.className = "admin-message" + (I.message ? (I.messageError ? " is-error" : " is-success") : "");
+        }
+        document.querySelectorAll("#ceInSteps .inside-step").forEach(function (row, position) {
+            row.classList.toggle("is-on", position === I.selected && I.preview === "steps");
+        });
+    }
+
+    function select(index, preview) {
+        I.selected = index;
+        if (preview) {
+            I.preview = preview;
+        }
+        refresh();
+    }
+
+    /* ---------- The panel beside the form ---------- */
+
+    function panelHtml() {
+        if (!I.draft) {
+            return "";
+        }
+        return '<header class="ce-ph"><button class="ce-back" type="button" data-act="inside-cancel">' + core.ICON.back + esc(officeName(I.code)) + "</button>"
+            + "<h2>Inside the building</h2>"
+            + "<p>Nothing reaches visitors until you press Save directions.</p></header>"
+            + '<div id="ceInCheck">' + checklistHtml() + "</div>"
+            + '<div class="campus-setup-panel ce-preview"><h3 class="ce-gh">What the visitor sees</h3>'
+            + '<div class="inside-seg" role="group" aria-label="Which screen to preview">'
+            + '<button type="button" id="ceSegNear" data-seg="near" class="' + (I.preview === "near" ? "is-on" : "") + '" aria-pressed="' + (I.preview === "near") + '">Near the building</button>'
+            + '<button type="button" id="ceSegSteps" data-seg="steps" class="' + (I.preview === "steps" ? "is-on" : "") + '" aria-pressed="' + (I.preview === "steps") + '"' + (I.draft.steps.length ? "" : " disabled") + ">Steps</button></div>"
+            + '<div id="cePhone">' + phoneHtml() + "</div>"
+            + '<button class="inside-hear" type="button" data-act="inside-hear">' + ICON.volume + "Hear it read aloud</button></div>";
+    }
+
+    /* ---------- The form, over the map ---------- */
+
+    function directoryNote() {
+        const item = core.office(I.code);
+        return item && item.location ? item.location : "";
     }
 
     function stepCountText(count) {
         return (count > GOOD_STEP_TEXT ? "A bit long to hear aloud: " : "") + count + "/" + GOOD_STEP_TEXT;
     }
 
-    function renderSteps() {
-        const list = el("insideStepList");
-        list.replaceChildren();
-        state.draft.steps.forEach(function (step, index) {
-            list.appendChild(stepRow(step, index));
-        });
-        el("insideStepsEmpty").hidden = state.draft.steps.length > 0;
-        el("insideAddButtons").querySelectorAll("button").forEach(function (button) {
-            button.disabled = state.draft.steps.length >= MAX_STEPS;
-        });
+    function stepRow(step, index) {
+        const count = step.text.length;
+        const total = I.draft.steps.length;
+        return '<li class="inside-step' + (index === I.selected && I.preview === "steps" ? " is-on" : "") + '" data-index="' + index + '">'
+            + '<span class="inside-step-n">' + (index + 1) + "</span>"
+            + '<label class="inside-photo' + (step.shown ? " has-photo" : "") + '">'
+            + (step.shown ? '<img src="' + esc(step.shown) + '" alt="Photo for step ' + (index + 1) + '">' : "")
+            + "<span>" + (step.shown ? "Change photo" : ICON.camera + "Add photo") + "</span>"
+            + '<input type="file" accept="image/*" data-photo="' + index + '" aria-label="Photo for step ' + (index + 1) + '"></label>'
+            + '<div class="inside-step-copy"><textarea rows="2" maxlength="' + MAX_STEP_TEXT + '" data-step="' + index + '" aria-label="What to do in step ' + (index + 1) + '">' + esc(step.text) + "</textarea>"
+            + '<div class="inside-step-under">'
+            + (step.shown ? '<button class="inside-step-photo-remove" type="button" data-step-act="remove-photo">Remove photo</button>' : "<span></span>")
+            + '<span class="inside-step-count' + (count > GOOD_STEP_TEXT ? " is-long" : "") + '">' + stepCountText(count) + "</span></div></div>"
+            + '<div class="inside-step-tools">'
+            + '<button type="button" data-step-act="up" aria-label="Move step ' + (index + 1) + ' up"' + (index === 0 ? " disabled" : "") + ">" + ICON.up + "</button>"
+            + '<button type="button" data-step-act="down" aria-label="Move step ' + (index + 1) + ' down"' + (index === total - 1 ? " disabled" : "") + ">" + ICON.down + "</button>"
+            + '<button class="is-remove" type="button" data-step-act="remove" aria-label="Remove step ' + (index + 1) + '">' + ICON.remove + "</button></div></li>";
     }
 
-    function renderForm() {
-        const draft = state.draft;
-        el("insideTitle").textContent = officeName(state.code);
-        el("insideBuilding").value = draft.building;
-        const floor = el("insideFloor");
-        if (draft.floor && FLOORS.indexOf(draft.floor) === -1) {
-            floor.add(new Option(draft.floor, draft.floor));
+    function formHtml() {
+        const draft = I.draft;
+        const state = stateLabel();
+        const buildings = Array.from(new Set(Object.keys(I.saved).map(function (code) { return I.saved[code].building; }).filter(Boolean)));
+        const floors = FLOORS.slice();
+        if (draft.floor && floors.indexOf(draft.floor) === -1) {
+            floors.push(draft.floor);
         }
-        floor.value = draft.floor;
-        el("insideRoom").value = draft.room;
-        el("insideDescription").value = draft.visitor_message;
-        el("insideDescriptionCount").textContent = draft.visitor_message.length + "/" + MAX_MESSAGE;
-        el("insideSavedNote").textContent = state.dirty ? "Not saved" : "";
-        // A location typed in the Department Directory, to copy into these fields.
-        const typed = state.locations[state.code] || "";
-        const note = el("insideDirectoryNote");
-        note.hidden = !typed || hasWhere(draft);
-        note.textContent = typed ? "The Department Directory says: " + typed : "";
-        // Building names used so far, so the same building is spelled the same way.
-        const names = el("insideBuildingNames");
-        names.replaceChildren();
-        Array.from(new Set(Object.keys(state.saved).map(function (code) { return state.saved[code].building; }).filter(Boolean))).forEach(function (name) {
-            const option = document.createElement("option");
-            option.value = name;
-            names.appendChild(option);
+        // Another department's saved steps, to start from.
+        const copyable = Object.keys(I.saved).filter(function (code) {
+            return code !== I.code && I.saved[code].steps.length > 0;
         });
-        const copyFrom = el("insideCopyFrom");
-        copyFrom.replaceChildren(new Option("Another department", ""));
-        Object.keys(state.saved).filter(function (code) {
-            return code !== state.code && state.saved[code].steps.length > 0;
-        }).forEach(function (code) {
-            const count = state.saved[code].steps.length;
-            copyFrom.add(new Option(officeName(code) + " (" + count + " step" + (count === 1 ? "" : "s") + ")", code));
-        });
-        copyFrom.disabled = copyFrom.options.length < 2;
+        const note = directoryNote();
+        return '<article class="analytics-card inside-editor">'
+            + '<div class="inside-head"><h2 id="ceInTitle">' + esc(officeName(I.code)) + '</h2><span class="' + state[1] + '" id="ceInState">' + state[0] + "</span></div>"
+            + "<h3>Where it is</h3>"
+            + '<div class="inside-where">'
+            + '<label><span>Building</span><input type="text" id="ceInBuilding" list="ceInBuildings" maxlength="60" placeholder="e.g. CCI Building" autocomplete="off" value="' + esc(draft.building) + '">'
+            + '<datalist id="ceInBuildings">' + buildings.map(function (name) { return '<option value="' + esc(name) + '">'; }).join("") + "</datalist></label>"
+            + '<label><span>Floor</span><select id="ceInFloor"><option value="">Choose</option>'
+            + floors.map(function (floor) { return '<option value="' + esc(floor) + '"' + (floor === draft.floor ? " selected" : "") + ">" + esc(floor) + "</option>"; }).join("") + "</select></label>"
+            + '<label><span>Room <small>(optional)</small></span><input type="text" id="ceInRoom" maxlength="30" placeholder="e.g. Room 201" autocomplete="off" value="' + esc(draft.room) + '"></label>'
+            + "</div>"
+            // A location typed in the Department Directory, to copy into these fields.
+            + '<p class="inside-help inside-directory-note" id="ceInNote"' + (note && !hasWhere(draft) ? "" : " hidden") + ">The Department Directory says: " + esc(note) + "</p>"
+            + "<h3>Description for visitors</h3>"
+            + '<p class="inside-help">Shown and read aloud when they reach the building. Say anything they should know before going in.</p>'
+            + '<textarea id="ceInMessage" rows="2" maxlength="' + MAX_MESSAGE + '" aria-label="Description for visitors" placeholder="e.g. Take the stairs near the main door. Show your pass when you reach our office.">' + esc(draft.visitor_message) + "</textarea>"
+            + '<p class="inside-count" id="ceInCount">' + draft.visitor_message.length + "/" + MAX_MESSAGE + "</p>"
+            + '<div class="inside-steps-head"><h3>Steps inside the building <small>(optional)</small></h3>'
+            + '<label class="inside-copy">Copy from <select id="ceInCopy"' + (copyable.length ? "" : " disabled") + '><option value="">Another department</option>'
+            + copyable.map(function (code) {
+                return '<option value="' + esc(code) + '">' + esc(officeName(code)) + " (" + plural(I.saved[code].steps.length, "step", "steps") + ")</option>";
+            }).join("") + "</select></label></div>"
+            + '<p class="inside-help">Start at the building door and end at the office door. Write what a first-time visitor would need, one short sentence per step. Hold the phone sideways for photos.</p>'
+            + '<ol class="inside-steps" id="ceInSteps">' + draft.steps.map(stepRow).join("") + "</ol>"
+            + (draft.steps.length ? "" : '<p class="inside-empty">No steps yet. Visitors will see only the description, then the question "Are you at the office now?"</p>')
+            + '<div class="inside-add" aria-label="Add a step"><span>Add a step</span><div>'
+            + QUICK_LABELS.map(function (label, index) {
+                return '<button type="button" data-quick="' + index + '"' + (draft.steps.length >= MAX_STEPS ? " disabled" : "") + ">" + label + "</button>";
+            }).join("") + "</div></div>"
+            + '<p class="admin-message" id="ceInMsg" role="status" hidden></p>'
+            + '<div class="inside-foot"><span class="inside-saved" id="ceInSaved" role="status">' + (I.dirty ? "Not saved" : "") + "</span>"
+            + '<button class="ofc-btn is-quiet" type="button" data-act="inside-cancel">Cancel</button>'
+            + '<button class="admin-primary-button" type="button" data-act="inside-save"' + (I.saving ? " disabled" : "") + ">Save directions</button></div>"
+            + "</article>";
     }
 
-    function renderAll() {
-        renderDepartmentSelect();
-        renderCoverage();
-        renderForm();
-        renderSteps();
-        renderChecklist();
-        renderPreview();
-    }
-
-    function select(index, mode) {
-        state.selected = index;
-        if (mode) {
-            state.previewMode = mode;
+    /** Shows the form over the map while an office's directions are open, and hides it after. */
+    function stage() {
+        const host = el("ceInside");
+        const editing = S.screen === "inside" && Boolean(I.draft);
+        el("ceStage").classList.toggle("is-inside", editing);
+        if (!editing) {
+            if (!host.hidden) {
+                host.hidden = true;
+                host.innerHTML = "";
+                I.drawn = -1;
+                stopSpeaking();
+            }
+            return;
         }
-        document.querySelectorAll(".inside-step").forEach(function (row, position) {
-            row.classList.toggle("is-on", position === index);
-        });
-        renderPreview();
+        if (I.drawn !== I.version || host.hidden) {
+            const scroll = host.scrollTop;
+            host.innerHTML = formHtml();
+            host.hidden = false;
+            host.scrollTop = scroll;
+            I.drawn = I.version;
+        }
+        refresh();
+    }
+
+    /** The form changed shape: draw it again, keeping its scroll position. */
+    function redrawForm() {
+        I.version += 1;
+        stage();
     }
 
     /* ---------- Photos ---------- */
@@ -422,29 +500,71 @@
         return blob;
     }
 
+    /* ---------- Hearing it ---------- */
+
+    /** The same words the app speaks near the building. */
+    function nearVoice(data) {
+        const parts = [];
+        if (data.building) {
+            parts.push(data.building + " is just ahead.");
+        }
+        parts.push(data.office + (data.floor ? " is on the " + data.floor : "") + (data.room ? ", " + data.room : "") + ".");
+        if (data.message) {
+            parts.push(data.message);
+        }
+        return parts.join(" ");
+    }
+
+    function hear() {
+        if (!window.speechSynthesis) {
+            I.message = "This browser cannot read aloud. The phone will.";
+            I.messageError = true;
+            refresh();
+            return;
+        }
+        const data = previewData();
+        const step = data.steps[I.selected];
+        const line = new SpeechSynthesisUtterance(I.preview === "near" || !step ? nearVoice(data) : step.text);
+        line.lang = "en-US";
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(line);
+        I.speaking = true;
+    }
+
+    function stopSpeaking() {
+        if (I.speaking && window.speechSynthesis) {
+            window.speechSynthesis.cancel();
+        }
+        I.speaking = false;
+    }
+
     /* ---------- Saving ---------- */
 
     async function save() {
-        if (state.saving || !state.code) {
+        if (I.saving || !I.draft) {
             return;
         }
-        const draft = state.draft;
+        const draft = I.draft;
         const empty = draft.steps.findIndex(function (step) { return !step.text.trim(); });
         if (empty !== -1) {
-            showMessage("Write what to do in step " + (empty + 1) + ", or remove the step.", true);
+            I.message = "Write what to do in step " + (empty + 1) + ", or remove the step.";
+            I.messageError = true;
             select(empty, "steps");
-            const row = el("insideStepList").children[empty];
-            if (row) {
-                row.querySelector("textarea").focus();
+            const area = document.querySelector('#ceInSteps textarea[data-step="' + empty + '"]');
+            if (area) {
+                area.focus();
             }
             return;
         }
-        state.saving = true;
-        el("insideSaveBtn").disabled = true;
-        showMessage("");
-        el("insideSavedNote").textContent = "Saving...";
+        I.saving = true;
+        I.message = "";
+        const button = document.querySelector('#ceInside [data-act="inside-save"]');
+        if (button) {
+            button.disabled = true;
+        }
+        refresh();
         const form = new FormData();
-        form.append("office_code", state.code);
+        form.append("office_code", I.code);
         let photoCount = 0;
         const steps = draft.steps.map(function (step) {
             if (!step.blob) {
@@ -460,144 +580,94 @@
             visitor_message: draft.visitor_message,
             steps: steps,
         }));
-        let saved = false;
+        let data = null;
         try {
             const response = await fetch("admin_office_directions.php", { method: "POST", credentials: "same-origin", body: form });
-            const data = await response.json();
-            if (!data || !data.success) {
-                showMessage((data && data.message) || "Could not save the directions.", true);
-                return;
-            }
-            state.saved[state.code] = data.directions;
-            const where = join([data.directions.building, data.directions.floor, data.directions.room]);
-            if (where) {
-                state.locations[state.code] = where;
-            }
-            const code = state.code;
-            const mode = state.previewMode;
-            const selected = state.selected;
-            openDepartment(code);
-            state.previewMode = data.directions.steps.length ? mode : "near";
-            state.selected = selected;
-            renderSteps();
-            renderPreview();
-            saved = true;
-            showMessage(data.message || "Saved.", false);
-            // The Department Directory shows the location these directions set.
-            document.dispatchEvent(new CustomEvent("departments:updated"));
+            data = await response.json();
         } catch (error) {
-            showMessage("Could not reach the server. Your changes are still here; try Save again.", true);
-        } finally {
-            state.saving = false;
-            el("insideSaveBtn").disabled = false;
-            el("insideSavedNote").textContent = saved ? "Saved" : (state.dirty ? "Not saved" : "");
+            data = { success: false, message: "Could not reach the server. Your changes are still here; try Save again." };
         }
-    }
-
-    /* ---------- Loading ---------- */
-
-    async function load() {
-        el("insideUnavailable").hidden = true;
-        try {
-            const results = await Promise.all([
-                fetch("admin_office_directions.php", { credentials: "same-origin", cache: "no-store" }).then(function (response) { return response.json(); }),
-                fetch("office_directory.php?all=1", { credentials: "same-origin", cache: "no-store" }).then(function (response) { return response.json(); }),
-            ]);
-            const data = results[0];
-            if (!data || !data.success) {
-                throw new Error((data && data.message) || "The directions could not be loaded.");
-            }
-            state.saved = data.directions || {};
-            state.locations = {};
-            ((results[1] && results[1].offices) || []).forEach(function (office) {
-                state.locations[office.code] = office.location || "";
-            });
-            const codes = activeCodes();
-            if (!state.code || codes.indexOf(state.code) === -1) {
-                state.code = codes[0] || "";
-            }
-            el("insideForm").hidden = !state.code;
-            if (state.code) {
-                openDepartment(state.code);
-            }
-        } catch (error) {
-            state.started = false;
-            el("insideUnavailable").textContent = error.message || "The directions could not be loaded. Refresh the page.";
-            el("insideUnavailable").hidden = false;
-            el("insideForm").hidden = true;
+        I.saving = false;
+        if (button) {
+            button.disabled = false;
         }
-    }
-
-    /* ---------- Wiring ---------- */
-
-    function onMode(event) {
-        const inside = Boolean(event.detail && event.detail.mode === "inside");
-        const layout = document.querySelector(".campus-setup-layout");
-        if (inside) {
-            CampusSetup.setExpanded(false);
-        }
-        layout.classList.toggle("is-inside", inside);
-        el("insideEditor").hidden = !inside;
-        if (inside) {
-            // On a phone the panel comes first, so the preview starts folded.
-            el("insidePreview").open = !window.matchMedia(SMALL_SCREEN).matches;
-            if (!state.started) {
-                state.started = true;
-                load();
-            } else if (state.draft) {
-                renderCoverage();
-                renderChecklist();
-            }
-        } else {
-            if (window.speechSynthesis) {
-                window.speechSynthesis.cancel();
-            }
-            const map = CampusSetup.map();
-            if (map) {
-                window.requestAnimationFrame(function () { map.invalidateSize({ pan: false }); });
-            }
-        }
-    }
-
-    [["insideBuilding", "building"], ["insideFloor", "floor"], ["insideRoom", "room"], ["insideDescription", "visitor_message"]].forEach(function (pair) {
-        el(pair[0]).addEventListener("input", function () {
-            state.draft[pair[1]] = this.value;
-            if (pair[1] === "visitor_message") {
-                el("insideDescriptionCount").textContent = this.value.length + "/" + MAX_MESSAGE;
-            }
-            state.previewMode = "near";
-            markChanged();
-        });
-    });
-
-    el("insideAddButtons").addEventListener("click", function (event) {
-        const button = event.target.closest("[data-quick]");
-        if (!button || !state.draft || state.draft.steps.length >= MAX_STEPS) {
+        if (!data || !data.success) {
+            I.message = (data && data.message) || "Could not save the directions.";
+            I.messageError = true;
+            refresh();
+            core.toast(I.message, "error");
             return;
         }
-        state.draft.steps.push({ text: quickSteps()[Number(button.dataset.quick)][1], photo: "", shown: "", blob: null });
-        state.selected = state.draft.steps.length - 1;
-        state.previewMode = "steps";
-        renderSteps();
-        markChanged();
-        const area = el("insideStepList").lastElementChild.querySelector("textarea");
-        area.focus();
-        area.setSelectionRange(area.value.length, area.value.length);
-    });
+        const code = I.code;
+        I.saved[code] = data.directions;
+        close();
+        await core.go("office", code);
+        core.toast(data.message || "Directions saved.");
+        // The Department Directory shows the location these directions set, and the checklist counts them.
+        document.dispatchEvent(new CustomEvent("departments:updated"));
+        document.dispatchEvent(new CustomEvent("campus:updated"));
+    }
 
-    el("insideStepList").addEventListener("click", async function (event) {
-        const row = event.target.closest(".inside-step");
-        if (!row) {
+    async function confirmLeave() {
+        return AppDialog.confirm({
+            title: "Leave without saving?",
+            message: "Your changes to the directions for " + officeName(I.code) + " are not kept.",
+            confirmLabel: "Leave",
+            cancelLabel: "Keep editing",
+            danger: true,
+        });
+    }
+
+    async function cancel() {
+        if (!I.draft) {
+            return;
+        }
+        if (I.dirty && !(await confirmLeave())) {
+            return;
+        }
+        const code = I.code;
+        close();
+        core.go("office", code);
+    }
+
+    /* ---------- Typing and clicking in the form ---------- */
+
+    async function copySteps(fromCode) {
+        const from = I.saved[fromCode];
+        if (!from || !I.draft) {
+            return;
+        }
+        const name = officeName(fromCode);
+        if (I.draft.steps.length && !(await AppDialog.confirm({
+            title: "Replace the steps here?",
+            message: from.steps.length === 1
+                ? "The 1 step from " + name + " takes their place."
+                : "The " + from.steps.length + " steps from " + name + " take their place.",
+            confirmLabel: "Replace steps",
+        }))) {
+            return;
+        }
+        I.draft.steps = from.steps.map(function (step) {
+            return { text: step.text, photo: step.photo, shown: step.photo, blob: null };
+        });
+        I.selected = 0;
+        I.preview = "steps";
+        I.dirty = true;
+        redrawForm();
+        I.message = "Copied " + plural(from.steps.length, "step", "steps") + " from " + name + ". Change what's different, then save.";
+        I.messageError = false;
+        refresh();
+    }
+
+    async function stepAction(button) {
+        const row = button.closest(".inside-step");
+        if (!row || !I.draft) {
             return;
         }
         const index = Number(row.dataset.index);
-        const action = event.target.closest("[data-act]");
-        if (!action) {
-            select(index, "steps");
-            return;
-        }
-        const steps = state.draft.steps;
-        if (action.dataset.act === "remove") {
+        const steps = I.draft.steps;
+        const act = button.dataset.stepAct;
+        if (act === "remove") {
             const text = steps[index].text.trim();
             if (text && !(await AppDialog.confirm({
                 title: "Remove step " + (index + 1) + "?",
@@ -608,135 +678,185 @@
                 return;
             }
             steps.splice(index, 1);
-            state.selected = Math.max(0, index - 1);
-        } else if (action.dataset.act === "remove-photo") {
+            I.selected = Math.max(0, index - 1);
+        } else if (act === "remove-photo") {
             steps[index].photo = "";
             steps[index].shown = "";
             steps[index].blob = null;
-            state.selected = index;
+            I.selected = index;
         } else {
-            const target = action.dataset.act === "up" ? index - 1 : index + 1;
+            const target = act === "up" ? index - 1 : index + 1;
+            if (target < 0 || target >= steps.length) {
+                return;
+            }
             const moved = steps.splice(index, 1)[0];
             steps.splice(target, 0, moved);
-            state.selected = target;
+            I.selected = target;
         }
-        state.previewMode = steps.length ? "steps" : "near";
-        renderSteps();
-        markChanged();
-    });
+        I.preview = steps.length ? "steps" : "near";
+        I.dirty = true;
+        redrawForm();
+        // The moved step's button keeps the focus, so it can be moved again from the keyboard.
+        if (act === "up" || act === "down") {
+            const again = document.querySelector('#ceInSteps .inside-step[data-index="' + I.selected + '"] [data-step-act="' + act + '"]');
+            if (again && !again.disabled) {
+                again.focus();
+            }
+        }
+    }
 
-    el("insideStepList").addEventListener("input", function (event) {
-        if (event.target.tagName !== "TEXTAREA") {
+    function addQuickStep(index) {
+        if (!I.draft || I.draft.steps.length >= MAX_STEPS) {
             return;
         }
-        const row = event.target.closest(".inside-step");
-        const index = Number(row.dataset.index);
-        state.draft.steps[index].text = event.target.value;
-        const count = row.querySelector(".inside-step-count");
-        count.textContent = stepCountText(event.target.value.length);
-        count.classList.toggle("is-long", event.target.value.length > GOOD_STEP_TEXT);
-        state.selected = index;
-        state.previewMode = "steps";
-        document.querySelectorAll(".inside-step").forEach(function (other, position) {
-            other.classList.toggle("is-on", position === index);
-        });
-        markChanged();
-    });
+        I.draft.steps.push({ text: quickSteps()[index], photo: "", shown: "", blob: null });
+        I.selected = I.draft.steps.length - 1;
+        I.preview = "steps";
+        I.dirty = true;
+        redrawForm();
+        const area = document.querySelector('#ceInSteps textarea[data-step="' + I.selected + '"]');
+        if (area) {
+            area.focus();
+            area.setSelectionRange(area.value.length, area.value.length);
+        }
+    }
 
-    el("insideStepList").addEventListener("change", async function (event) {
-        if (event.target.type !== "file" || !event.target.files[0]) {
+    async function choosePhoto(input) {
+        const index = Number(input.dataset.photo);
+        const file = input.files && input.files[0];
+        if (!file || !I.draft || !I.draft.steps[index]) {
             return;
         }
-        const index = Number(event.target.closest(".inside-step").dataset.index);
-        const step = state.draft.steps[index];
-        const file = event.target.files[0];
+        const step = I.draft.steps[index];
         try {
             step.blob = await shrinkPhoto(file);
             step.shown = URL.createObjectURL(step.blob);
             step.photo = "";
-            showMessage("");
+            I.message = "";
         } catch (error) {
-            showMessage(error.message, true);
+            I.message = error.message;
+            I.messageError = true;
+            refresh();
             return;
         }
-        state.selected = index;
-        state.previewMode = "steps";
-        renderSteps();
-        markChanged();
+        I.selected = index;
+        I.preview = "steps";
+        I.dirty = true;
+        redrawForm();
+    }
+
+    CampusSetup.register({
+        screens: {
+            inside: panelHtml,
+        },
+        actions: {
+            "inside-open": function () {
+                if (!S.code) {
+                    return;
+                }
+                if (!I.loaded) {
+                    core.toast(I.error || "The directions are still loading.", "error");
+                    return;
+                }
+                open(S.code);
+            },
+            "inside-cancel": cancel,
+            "inside-save": save,
+            "inside-hear": hear,
+            "inside-retry": function () {
+                load().then(function () { core.render(); });
+            },
+        },
+        click: function (target) {
+            if (!I.draft) {
+                return;
+            }
+            if (target.dataset.seg) {
+                I.preview = target.dataset.seg;
+                refresh();
+            } else if (target.dataset.quick !== undefined) {
+                addQuickStep(Number(target.dataset.quick));
+            } else if (target.dataset.stepAct) {
+                stepAction(target);
+            }
+        },
+        input: function (target) {
+            if (!I.draft || S.screen !== "inside") {
+                return;
+            }
+            const fields = { ceInBuilding: "building", ceInRoom: "room", ceInMessage: "visitor_message" };
+            if (fields[target.id]) {
+                I.draft[fields[target.id]] = target.value;
+                if (target.id === "ceInMessage") {
+                    el("ceInCount").textContent = target.value.length + "/" + MAX_MESSAGE;
+                }
+                I.preview = "near";
+                markChanged();
+            } else if (target.dataset.step !== undefined) {
+                const index = Number(target.dataset.step);
+                I.draft.steps[index].text = target.value;
+                const count = target.closest(".inside-step").querySelector(".inside-step-count");
+                count.textContent = stepCountText(target.value.length);
+                count.classList.toggle("is-long", target.value.length > GOOD_STEP_TEXT);
+                I.selected = index;
+                I.preview = "steps";
+                markChanged();
+            }
+        },
+        change: function (target) {
+            if (!I.draft || S.screen !== "inside") {
+                return;
+            }
+            if (target.id === "ceInFloor") {
+                I.draft.floor = target.value;
+                I.preview = "near";
+                markChanged();
+            } else if (target.id === "ceInCopy") {
+                const code = target.value;
+                target.value = "";
+                copySteps(code);
+            } else if (target.dataset.photo !== undefined) {
+                choosePhoto(target);
+            }
+        },
+        stage: stage,
+        // Asked before any move between screens, including the move that opens the form.
+        canLeave: async function () {
+            if (!I.draft || S.screen !== "inside") {
+                return true;
+            }
+            if (I.dirty && !(await confirmLeave())) {
+                return false;
+            }
+            close();
+            return true;
+        },
+        insideReady: function (code) {
+            return I.loaded && Boolean(I.saved[code]) && isReady(I.saved[code]);
+        },
+        insideStep: insideStep,
+        start: load,
+        reload: function () {
+            if (!I.draft) {
+                load();
+            }
+        },
     });
 
-    el("insideCopyFrom").addEventListener("change", async function () {
-        const from = state.saved[this.value];
-        const name = officeName(this.value);
-        this.value = "";
-        if (!from) {
-            return;
+    // A click on a step (not on its buttons) shows that step on the phone; so does typing in it.
+    el("ceInside").addEventListener("click", function (event) {
+        const row = event.target.closest(".inside-step");
+        if (row && I.draft && !event.target.closest("button, input, label")) {
+            select(Number(row.dataset.index), "steps");
         }
-        if (state.draft.steps.length && !(await AppDialog.confirm({
-            title: "Replace the steps here?",
-            message: from.steps.length === 1
-                ? "The 1 step from " + name + " takes their place."
-                : "The " + from.steps.length + " steps from " + name + " take their place.",
-            confirmLabel: "Replace steps",
-        }))) {
-            return;
-        }
-        state.draft.steps = from.steps.map(function (step) {
-            return { text: step.text, photo: step.photo, shown: step.photo, blob: null };
-        });
-        state.selected = 0;
-        state.previewMode = "steps";
-        renderSteps();
-        markChanged();
-        showMessage("Copied " + from.steps.length + " steps from " + name + ". Change what's different, then save.", false);
     });
-
-    el("insideDepartment").addEventListener("change", async function () {
-        const select = this;
-        const code = select.value;
-        if (state.dirty && !(await AppDialog.confirm({
-            title: "Discard your changes?",
-            message: "Your changes to " + officeName(state.code) + " aren't saved yet.",
-            confirmLabel: "Discard changes",
-            cancelLabel: "Keep editing",
-            danger: true,
-        }))) {
-            select.value = state.code;
-            return;
-        }
-        openDepartment(code);
-    });
-    el("insidePreviewNear").addEventListener("click", function () {
-        state.previewMode = "near";
-        renderPreview();
-    });
-    el("insidePreviewSteps").addEventListener("click", function () {
-        state.previewMode = "steps";
-        renderPreview();
-    });
-    el("insideHearBtn").innerHTML = ICON.volume + "Hear it read aloud";
-    el("insideHearBtn").addEventListener("click", hear);
-    el("insideSaveBtn").addEventListener("click", save);
-
-    el("insideFloor").replaceChildren(new Option("Choose", ""));
-    FLOORS.forEach(function (floor) {
-        el("insideFloor").add(new Option(floor, floor));
-    });
-    el("insideAddButtons").innerHTML = ["Enter", "Stairs up", "Stairs down", "Elevator", "Turn left", "Turn right", "Go straight", "Office door"].map(function (label, index) {
-        return '<button type="button" data-quick="' + index + '">' + label + "</button>";
-    }).join("");
-
-    document.addEventListener("campus-setup:mode", onMode);
-    // New departments appear here, and renamed ones update, without reloading the page.
-    document.addEventListener("campus-setup:changed", function () {
-        if (state.draft && CampusSetup.mode() === "inside") {
-            renderDepartmentSelect();
-            renderCoverage();
-            renderChecklist();
+    el("ceInside").addEventListener("focusin", function (event) {
+        if (event.target.dataset && event.target.dataset.step !== undefined && I.draft) {
+            select(Number(event.target.dataset.step), "steps");
         }
     });
     window.addEventListener("beforeunload", function (event) {
-        if (state.dirty) {
+        if (I.dirty) {
             event.preventDefault();
             event.returnValue = "";
         }

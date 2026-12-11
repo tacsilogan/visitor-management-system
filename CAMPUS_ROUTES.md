@@ -5,21 +5,44 @@ walking routes visitors should take, in the admin dashboard's **Campus Map**. Da
 change: `phone_tracker/campus_routes_migration.sql` (import after
 `visitor_arrival_migration.sql`; safe to run again; a Railway deploy applies it by itself).
 
+## The editor
+
+The map fills the window beside one panel (`campus_setup.js`, redesigned 2026-12-11).
+
+- **The overview** lists the campus (**Boundary**, **Gates**) and every office, least ready
+  first, each with what it has: **Pin**, **Route**, **Inside**. **All / Not ready / Ready**
+  filter the list, and a search box appears with more than 5 offices. **Place the N missing
+  pins** pins every office still without one, one map click each, in a row. **Settings ›
+  Visitor arrow on routes** holds the two distances below.
+- **An office's page** (click it in the list, or its pin on the map) has three steps: **Pin at
+  the door**, **Walking route**, **Inside the building** (`INDOOR_DIRECTIONS.md`), then a link
+  to the next office that isn't ready.
+- **A click on the map does nothing until a button says what it is for.** A bar on the map
+  then says what the next click does; **Esc** or **Cancel** stops.
+- **Boundary, gates and pins are saved together.** A yellow bar at the bottom of the panel
+  lists what changed, with **Discard** and **Save map**. Routes and inside directions are saved
+  on their own, each with its own button.
+- On a phone the map sits above the panel, with one button per row: pin offices and gates
+  where you stand, and record routes by walking. Drawing works best on a laptop. The button
+  under the zoom buttons fills the screen with the map and the panel.
+
 ## Pin at my location
 
 Guessing a building on the map is often off by 10–30 m. Standing at the spot is better.
 
-- **Offices tab:** choose the department, stand at its entrance, and press
-  **Pin at my location**. The page collects GPS readings and averages the accurate ones
-  (±8 m or better), leaving out any reading that sits apart from the others. It places the
-  pin after 5 of those, or press **Use this location** to take the best so far. Then press **Save campus map**.
-- **Gates tab:** type the gate's name, stand at the gate, and press **Add gate at my location**.
-- Each list shows how a pin was placed: "GPS ±4 m" or "Placed on map". Dragging a pin
-  turns it back into "Placed on map".
+- **An office:** open it, stand at its entrance, and press **Where I stand** (or **Move to
+  where I stand (GPS)** once it has a pin). The page collects GPS readings and averages the
+  accurate ones (±8 m or better), leaving out any reading that sits apart from the others. It
+  places the pin after 5 of those, or press **Use this location** to take the best so far.
+  Then press **Save map**.
+- **A gate:** in **Gates**, stand at the gate, press **Where I stand**, then type its name and
+  press **Add gate**.
+- The pin's chip shows how it was placed: "GPS ±4 m" or "Placed"; each gate says "Placed by GPS
+  ±4 m" or "Placed on the map". Dragging a pin turns it back into "Placed".
 - Removing a pin asks first, and says what visitors get instead: the end of the
   department's walking route, or no directions at all when it has no route.
 - A pin must be inside the campus boundary. After redrawing the boundary, move any pin left
-  outside it (drag it, or use **Pin at my location**); the save says which one.
+  outside it (drag it, or use **Move to where I stand (GPS)**); the save says which one.
 
 **Set up in this order:** boundary, gates, office pins, then routes. Each step uses the one
 before it: pins and gates must be inside the boundary, routes start at a gate, and the pin
@@ -33,8 +56,8 @@ have several routes, for example one from each gate.
 
 **Record by walking (phone):**
 
-1. In the **Routes** tab, choose the destination department, stand at the start, and press
-   **Record by walking**. On a phone the map and controls fill the screen.
+1. Open the destination department, stand at the start, and press **Record by walking** in
+   its **Walking route** step. On a phone the map and controls fill the screen.
 2. Walk the way a visitor should. The line follows you. Each reading is steadied first,
    with the same filter the visitor app uses (`gps_filter.js`), so GPS wobble and sudden
    jumps stay out of the line; readings worse than ±20 m are skipped, and standing still
@@ -54,9 +77,10 @@ to the department. Drag a point to move it, click a point to remove it, and clic
 to add a point. **Reverse direction** swaps the start and the end. From the review,
 **Adjust points** opens a walked route for corrections.
 
-The list groups routes by department. Use **Show** to zoom to a route, plus **Edit** and
-**Delete**. The coverage line at the top shows which departments still need a route, and
-flags in orange a department that has a route but no pin ("⚠ IT Department · no pin").
+An office's page lists its routes, with **Edit points** and **Delete**, and **Show** when it has
+more than one. On the map its routes are drawn strong, with arrows, and the others faint; a
+click on a faint route opens its office. The overview's **Route** chip shows which departments
+still need one.
 
 **Satellite pictures.** Visitors' arrows are put on the route line (`VISITOR_NAVIGATION.md`,
 "On the route line"), so the line should run where people really walk. A route recorded by
@@ -72,16 +96,16 @@ of Map or Satellite is remembered in that browser.
 screen sleeps. The page asks the browser to keep the screen on, and it saves the unfinished
 route every few seconds. After a reload, **Continue** brings the route back, paused.
 
-**Keeping visitors on the line.** Under the list of routes, the same two distances for every
-route (`admin_route_line.php`, administrators only):
+**Keeping visitors on the line.** In the overview, **Settings › Visitor arrow on routes**: the
+same two distances for every route (`admin_route_line.php`, administrators only):
 
 - **Snap distance**, 5 to 30 m (15 m by default): a visitor's arrow is drawn on their route line
   while GPS puts them this close to it.
 - **With weak GPS, up to**, from the snap distance to 40 m (25 m by default): used when the
   phone says its GPS is weak, and while the visitor walks along the line.
 
-**Change distances** opens two number fields with sliders; the band around the selected route
-(or every route) on the map follows the numbers as they move. Under 10 m, or over 25 m, it says
+Each distance has a slider; the band around every route on the map follows it as it moves, and
+**Save distances** and **Cancel** appear once a number changes. Under 10 m, or over 25 m, it says
 what to expect; **Use the recommended 15 m and 25 m** puts them back. Saving writes "Changed how
 far visitors stay on the line" to Activity, and visitors get the new distances within a minute,
 with the campus map, with no app update. **Show the band on the map** is remembered in that
@@ -164,8 +188,8 @@ the app guides visitors along them instead of pointing in a straight line
 | File | Purpose |
 |---|---|
 | `phone_tracker/campus_gps.js` | GPS sampling for pins, the route recorder, path math |
-| `phone_tracker/campus_setup.js` | Campus Map editor: boundary, gates, office pins, GPS pins |
-| `phone_tracker/campus_routes_editor.js` | Routes tab: record, draw, review, edit, list |
+| `phone_tracker/campus_setup.js` | Campus map editor: the map, the overview, an office's page, boundary, gates, pins, GPS pins, the save bar |
+| `phone_tracker/campus_routes_editor.js` | An office's walking routes: record, draw, review, edit; the visitor arrow settings |
 | `phone_tracker/campus_routes.php` | List routes (GET) |
 | `phone_tracker/admin_save_campus_route.php` | Add or edit a route (POST, administrators) |
 | `phone_tracker/admin_delete_campus_route.php` | Delete a route (POST, administrators) |

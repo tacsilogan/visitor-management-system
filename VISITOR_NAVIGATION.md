@@ -20,7 +20,7 @@ The **Campus visit** screen opens by itself when the pass is scanned at the gate
   circle around the arrow: GPS accuracy is shown as text ("GPS ±4 m") so it is never
   mistaken for the arrival area.
 - **Blue route line:** the way to walk, along the walking routes administrators recorded in
-  Campus Map → Routes (`CAMPUS_ROUTES.md`), with arrows toward the office. It goes around
+  Campus map, on each office's page (`CAMPUS_ROUTES.md`), with arrows toward the office. It goes around
   buildings, not through them. It is planned once and kept for the walk (see **On the route
   line** below), so a GPS jump beside a building never moves it. The short straight legs from
   the visitor onto the route and from the route to the office are dotted.
@@ -93,8 +93,8 @@ would make it leave the line there, or jump around the corner. So:
   steel) once the visitor walks along it for 2 readings. Standing still or off the line, the
   compass again; walking but not along it (at a corner), after 4 readings. Between readings the
   arrow glides along the line around its corners.
-- **The two distances** are the Admin's, in Campus map › Routes › **Keeping visitors on the
-  line** (`CAMPUS_ROUTES.md`): the snap distance, 5 to 30 m (15 m by default), and the weak-GPS
+- **The two distances** are the Admin's, in Campus map › Settings › **Visitor arrow on
+  routes** (`CAMPUS_ROUTES.md`): the snap distance, 5 to 30 m (15 m by default), and the weak-GPS
   distance, from the snap distance up to 40 m (25 m by default). The server sends them with the
   campus map as `route_line`; a change reaches visitors within a minute, with no app update.
   Visitors never see the band, only the line.
@@ -230,13 +230,13 @@ open (on).
 
 In **Campus Map**: the boundary, a pin for each department **at its entrance**, and gates
 (used to guide visitors out; without gates the app guides them back to where they were
-checked in). **Pin at my location** places a pin from where the administrator stands, which
-is more accurate than clicking the map. In **Routes**, record a walking route from each gate
-to each department (`CAMPUS_ROUTES.md`); the app picks them up the next time it loads the
+checked in). **Where I stand** places a pin from where the administrator stands, which
+is more accurate than clicking the map. On each department's page, record a walking route from
+each gate to it (`CAMPUS_ROUTES.md`); the app picks them up the next time it loads the
 campus map, with no app update. Visitors' arrows are put on these lines, so check each one runs
 where people really walk (with **Satellite**, once Esri's key is set), and set how far from the
-line the arrow stays on it under **Keeping visitors on the line**. In **User Management → Department Directory**, each
-department's **location** is shown, until **Campus Map > Inside** sets its building, floor and
+line the arrow stays on it under **Settings › Visitor arrow on routes**. In **User Management → Department Directory**, each
+department's **location** is shown, until the office's **Inside the building** step in **Campus map** sets its building, floor and
 room (`INDOOR_DIRECTIONS.md`). Office accounts receive arrival notifications, so each office
 needs an active Office Personnel account.
 
@@ -280,7 +280,7 @@ The last campus map is kept on the phone for short losses of connection.
 
 1. In Campus Map, place the pin of the office you will book at a spot you can stand on
    outdoors (and a gate). Make sure the office has an active Office Personnel account.
-2. In Campus Map → Routes, record a route from the gate to that office (on the hosted site,
+2. In Campus map, open that office and record a route from the gate (on the hosted site,
    HTTPS, on a phone) or draw one on the map.
 3. Book a walk-in for that office in the app and have Security scan the pass.
 4. At the gate, the blue line follows the recorded route. Walk it: "In 25 meters, turn

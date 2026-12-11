@@ -1,8 +1,17 @@
-// Admin Campus Map → Routes tab: record a walking route by walking it with GPS, or draw and
-// edit one on the map; review it, then save. Saved routes show on the map in each
-// department's colour, with arrows pointing from the start toward the department.
+// Admin › Campus map › an office's walking routes (step 2 on its page, in campus_setup.js): record
+// a route by walking it with GPS, or draw it on the map; check it, then save. Saved routes show on
+// the map in each department's colour, with arrows from the start toward the department. Also the
+// "Visitor arrow on routes" settings (admin_route_line.php), and a route left unfinished (a reload,
+// a dead battery) waiting to be continued.
 (function () {
     "use strict";
+
+    const core = window.CampusSetup.core;
+    const S = core.S;
+    const ICON = core.ICON;
+    const el = core.el;
+    const esc = core.esc;
+    const plural = core.plural;
 
     const DRAFT_KEY = "isatu.campusRouteDraft";
     const DRAFT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -14,55 +23,52 @@
     const END_PIN_WARNING = 15;
     /** Points may sit this far outside the boundary (the server allows the same). */
     const EDGE_TOLERANCE = 40;
-    /** Distance between direction arrows along a saved route. */
+    /** Distance between direction arrows along a route. */
     const ARROW_SPACING = 30;
-    const PALETTE = ["#d9480f", "#7048e8", "#0b7285", "#c2255c", "#5c940d", "#e67700", "#1864ab", "#862e9c"];
-    /** Where the editor stacks the map above the panel (matches style.css). */
-    const SMALL_SCREEN = "(max-width: 1050px)";
-
-    const routes = {
-        list: [],
-        loaded: false,
-        unavailable: "",
-        selectedId: null,
-        view: "idle",
-        recorder: null,
-        recordingOffice: null,
-        draft: null,
-        drawing: null,
-        followPausedUntil: 0,
-        map: null,
-        layers: null,
-        persistTimer: null,
-        lastRecorderStatus: null,
-        autoExpanded: false,
-        // "Keeping visitors on the line" (admin_route_line.php): the saved distances, the
-        // limits, and the numbers being changed (null when not changing them).
-        line: { snap_meters: 15, weak_gps_meters: 25 },
-        lineLimits: { snap_min: 5, snap_max: 30, weak_gps_max: 40, snap_default: 15, weak_gps_default: 25 },
-        lineDraft: null,
-        lineSaving: false,
-        showBand: true,
-        canEdit: false,
-    };
     /** Whether the band is shown around routes, remembered in this browser only. */
     const BAND_CHOICE_KEY = "isatu.campusRouteBand";
 
-    function el(id) {
-        return document.getElementById(id);
-    }
+    const R = {
+        list: [],
+        loaded: false,
+        unavailable: "",
+        canEdit: false,
+        // "Keeping visitors on the line": the saved distances, their limits, and the numbers
+        // being changed (null when not changing them).
+        line: { snap_meters: 15, weak_gps_meters: 25 },
+        limits: { snap_min: 5, snap_max: 30, weak_gps_max: 40, snap_default: 15, weak_gps_default: 25 },
+        lineDraft: null,
+        lineSaving: false,
+        lineError: "",
+        showBand: true,
+        // Walking: the GPS recorder and its latest status.
+        recorder: null,
+        rec: null,
+        recOffice: null,
+        recNote: "",
+        autoExpanded: false,
+        followPausedUntil: 0,
+        // Drawing: { officeCode, points, editingId, method, name, startLabel, duration, accuracy, original }.
+        drawing: null,
+        // Checking a route before saving it.
+        draft: null,
+        saving: false,
+        saveError: "",
+        // An unfinished route kept in this browser, offered on the overview.
+        resume: null,
+        persistTimer: null,
+        // A route picked with Show: drawn on top with its arrows.
+        shownId: null,
+    };
 
-    function message(text, isError) {
-        CampusSetup.showMessage(text, isError);
+    function map() {
+        return core.map();
     }
 
     /* ---------- Formatting ---------- */
 
     function formatDistance(meters) {
-        if (meters >= 1000) {
-            return (meters / 1000).toFixed(2) + " km";
-        }
-        return Math.round(meters) + " m";
+        return meters >= 1000 ? (meters / 1000).toFixed(2) + " km" : Math.round(meters) + " m";
     }
 
     function formatElapsed(milliseconds) {
@@ -82,69 +88,17 @@
         return date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
     }
 
-    function officeColor(code) {
-        let hash = 0;
-        for (const character of String(code)) {
-            hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
-        }
-        return PALETTE[hash % PALETTE.length];
-    }
-
-    function officeName(code) {
-        return CampusSetup.officeNames()[code] || code;
-    }
-
-    /* ---------- Geometry around the campus ---------- */
-
-    function metersFromBoundary(point) {
-        const boundary = CampusSetup.boundary();
-        if (boundary.length < 3) {
-            return 0;
-        }
-        if (CampusSetup.isInsideBoundary(point)) {
-            return 0;
-        }
-        const metersPerLng = 111320 * Math.cos(point[0] * Math.PI / 180);
-        let nearest = Infinity;
-        for (let i = 0, j = boundary.length - 1; i < boundary.length; j = i++) {
-            const ax = (boundary[j][1] - point[1]) * metersPerLng;
-            const ay = (boundary[j][0] - point[0]) * 110540;
-            const bx = (boundary[i][1] - point[1]) * metersPerLng;
-            const by = (boundary[i][0] - point[0]) * 110540;
-            const dx = bx - ax;
-            const dy = by - ay;
-            const lengthSquared = dx * dx + dy * dy;
-            const t = lengthSquared > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / lengthSquared)) : 0;
-            nearest = Math.min(nearest, Math.hypot(ax + t * dx, ay + t * dy));
-        }
-        return nearest;
-    }
-
-    function nearestGate(point) {
-        let best = null;
-        CampusSetup.gates().forEach(function (gate) {
-            const distance = CampusGps.distanceMeters(point, [gate.latitude, gate.longitude]);
-            if (!best || distance < best.distance) {
-                best = { name: gate.name, distance: distance };
-            }
-        });
-        return best;
+    function routesFor(code) {
+        return R.list.filter(function (route) { return route.office_code === code; });
     }
 
     function defaultStartLabel(points) {
-        const gate = points.length ? nearestGate(points[0]) : null;
+        const gate = points.length ? core.nearestGate(points[0]) : null;
         return gate && gate.distance <= START_GATE_RADIUS ? gate.name : "";
     }
 
-    function defaultRouteName(draft, startLabel) {
-        const base = startLabel
-            ? startLabel + " → " + officeName(draft.officeCode)
-            : "Route to " + officeName(draft.officeCode);
-        return uniqueRouteName(base, draft.officeCode, draft.editingId);
-    }
-
     function uniqueRouteName(base, officeCode, ignoreId) {
-        const taken = routes.list.filter(function (route) {
+        const taken = R.list.filter(function (route) {
             return route.office_code === officeCode && route.id !== ignoreId;
         }).map(function (route) { return route.name.toLowerCase(); });
         let name = base;
@@ -155,6 +109,11 @@
         return name;
     }
 
+    function defaultRouteName(draft, startLabel) {
+        const name = core.officeName(draft.officeCode);
+        return uniqueRouteName(startLabel ? startLabel + " → " + name : "Route to " + name, draft.officeCode, draft.editingId);
+    }
+
     /* ---------- Loading ---------- */
 
     async function loadRoutes() {
@@ -162,32 +121,34 @@
             const response = await fetch("campus_routes.php", { credentials: "same-origin", cache: "no-store" });
             const data = await response.json();
             if (!data || !data.success) {
-                routes.unavailable = (data && data.message) || "Routes could not be loaded.";
-                routes.list = [];
+                R.unavailable = (data && data.message) || "Routes could not be loaded.";
+                R.list = [];
             } else {
-                routes.unavailable = "";
-                routes.list = Array.isArray(data.routes) ? data.routes : [];
-                routes.canEdit = Boolean(data.can_edit);
+                R.unavailable = "";
+                R.list = Array.isArray(data.routes) ? data.routes : [];
+                R.canEdit = Boolean(data.can_edit);
                 if (data.route_line) {
-                    routes.line = { snap_meters: Number(data.route_line.snap_meters), weak_gps_meters: Number(data.route_line.weak_gps_meters) };
+                    R.line = { snap_meters: Number(data.route_line.snap_meters), weak_gps_meters: Number(data.route_line.weak_gps_meters) };
                 }
                 if (data.route_line_limits) {
-                    routes.lineLimits = Object.assign({}, routes.lineLimits, data.route_line_limits);
+                    R.limits = Object.assign({}, R.limits, data.route_line_limits);
                 }
             }
         } catch (error) {
-            routes.unavailable = "Routes could not be loaded. Check the connection and refresh the page.";
+            R.unavailable = "Routes could not be loaded. Check the connection and refresh the page.";
         }
-        routes.loaded = true;
-        renderAll();
+        R.loaded = true;
+        if (!busy()) {
+            core.render();
+        }
     }
 
-    /* ---------- Map drawing ---------- */
+    /* ---------- On the map ---------- */
 
     function arrowIcon(bearing, color) {
         return L.divIcon({
             className: "campus-route-arrow",
-            html: '<span style="transform: rotate(' + Math.round(bearing) + 'deg); border-bottom-color: ' + color + ';"></span>',
+            html: '<span style="transform: rotate(' + Math.round(bearing) + "deg); border-bottom-color: " + color + ';"></span>',
             iconSize: [14, 14],
             iconAnchor: [7, 7],
         });
@@ -204,8 +165,7 @@
             while (length > 0 && nextArrow <= travelled + length) {
                 const fraction = (nextArrow - travelled) / length;
                 const position = [start[0] + (end[0] - start[0]) * fraction, start[1] + (end[1] - start[1]) * fraction];
-                L.marker(position, { icon: arrowIcon(CampusGps.bearingDegrees(start, end), color), interactive: false, keyboard: false })
-                    .addTo(layer);
+                L.marker(position, { icon: arrowIcon(CampusGps.bearingDegrees(start, end), color), interactive: false, keyboard: false }).addTo(layer);
                 nextArrow += ARROW_SPACING;
             }
             travelled += length;
@@ -221,96 +181,62 @@
         });
     }
 
-    function renderSaved() {
-        if (!routes.layers) {
-            return;
-        }
-        const layer = routes.layers.saved;
-        layer.clearLayers();
-        const inRoutes = CampusSetup.mode() === "routes";
-        routes.list.forEach(function (route) {
+    function vertexIcon(kind) {
+        return L.divIcon({ className: "campus-route-vertex " + kind, html: "<span></span>", iconSize: [16, 16], iconAnchor: [8, 8] });
+    }
+
+    /** The saved routes: the open office's stand out; the rest stay in the background. */
+    function drawSaved(layer) {
+        const working = Boolean(R.recorder || R.drawing || R.draft);
+        const onOffice = S.screen === "office";
+        const quiet = S.screen === "boundary" || S.screen === "gates";
+        R.list.forEach(function (route) {
             if (!Array.isArray(route.points) || route.points.length < 2) {
                 return;
             }
-            // While recording, drawing, or reviewing, saved routes stay in the background.
-            const busy = inRoutes && routes.view !== "idle";
-            const selected = route.id === routes.selectedId;
-            const faded = !inRoutes || busy || (routes.selectedId && !selected);
-            const color = officeColor(route.office_code);
-            L.polyline(route.points, { color: "#ffffff", weight: selected ? 10 : 8, opacity: faded ? 0.35 : 0.9, interactive: false })
-                .addTo(layer);
+            const mine = onOffice && route.office_code === S.code && !working;
+            const shown = route.id === R.shownId && !working;
+            const dim = working || quiet || (onOffice && route.office_code !== S.code);
+            const color = core.officeColor(route.office_code);
+            const weight = mine || shown ? 6 : 4;
+            const clickable = !S.mode && !S.gps && !working;
+            L.polyline(route.points, { color: "#ffffff", weight: weight + 4, opacity: dim ? 0.3 : 0.85, interactive: false }).addTo(layer);
             const line = L.polyline(route.points, {
-                color: color,
-                weight: selected ? 6 : 4,
-                opacity: faded ? 0.35 : 0.95,
-                interactive: inRoutes && !busy,
+                color: color, weight: weight, opacity: dim ? 0.3 : 0.95, lineCap: "round", lineJoin: "round", interactive: clickable,
             }).addTo(layer);
-            line.bindTooltip(route.name + " · " + formatDistance(route.distance_meters), { sticky: true, className: "campus-overlay-tip" });
-            line.on("click", function (event) {
-                L.DomEvent.stopPropagation(event);
-                selectRoute(route.id, false);
-            });
-            if (!faded) {
+            if (clickable) {
+                line.bindTooltip(esc(route.name) + " · " + formatDistance(route.distance_meters), { sticky: true, className: "ce-label" });
+                line.on("click", function (event) {
+                    L.DomEvent.stopPropagation(event);
+                    if (!(S.screen === "office" && S.code === route.office_code)) {
+                        core.openOffice(route.office_code);
+                    }
+                });
+            }
+            if (mine || shown) {
                 addArrows(layer, route.points, color);
                 L.marker(route.points[0], { icon: startIcon(color), interactive: false, keyboard: false }).addTo(layer);
             }
         });
-        renderBand();
-    }
-
-    /* ---------- Keeping visitors on the line ---------- */
-
-    function rememberBand(on) {
-        try {
-            window.localStorage.setItem(BAND_CHOICE_KEY, on ? "1" : "0");
-        } catch (error) {
-            // Private browsing: the choice is just not remembered.
-        }
-    }
-
-    function rememberedBand() {
-        try {
-            return window.localStorage.getItem(BAND_CHOICE_KEY) !== "0";
-        } catch (error) {
-            return true;
-        }
-    }
-
-    /** The distances shown now: the ones being changed, or the saved ones. */
-    function lineShown() {
-        return routes.lineDraft || routes.line;
     }
 
     /** A line this many meters wide on the ground, in screen pixels at the map's zoom. */
     function groundPixels(meters, latitude) {
-        const metersPerPixel = 40075016.686 * Math.cos(latitude * Math.PI / 180) / (256 * Math.pow(2, routes.map.getZoom()));
+        const metersPerPixel = 40075016.686 * Math.cos(latitude * Math.PI / 180) / (256 * Math.pow(2, map().getZoom()));
         return meters / metersPerPixel;
     }
 
     /**
-     * The band around the selected route (or every route when none is selected): the snap
-     * distance, and fainter out to the weak-GPS distance. Only here in the Admin; visitors
-     * see the line alone.
+     * The band around every route while the arrow settings are open: the snap distance, and
+     * fainter out to the weak-GPS distance. Only here in the Admin; visitors see the line alone.
      */
-    function renderBand() {
-        if (!routes.layers || !routes.layers.band) {
-            return;
-        }
-        const layer = routes.layers.band;
-        layer.clearLayers();
-        const editing = Boolean(routes.lineDraft);
-        if (CampusSetup.mode() !== "routes" || routes.view !== "idle" || !(routes.showBand || editing)) {
-            return;
-        }
-        const shown = routes.list.filter(function (route) {
-            return Array.isArray(route.points) && route.points.length >= 2 && (!routes.selectedId || route.id === routes.selectedId);
-        });
-        if (!shown.length) {
-            return;
-        }
-        const values = lineShown();
-        const onPhoto = CampusSetup.satelliteOn();
-        shown.forEach(function (route) {
+    function drawBand(layer) {
+        const values = R.lineDraft || R.line;
+        const onPhoto = core.satelliteOn();
+        R.list.forEach(function (route) {
+            if (!Array.isArray(route.points) || route.points.length < 2) {
+                return;
+            }
             const latitude = route.points[0][0];
             [[values.weak_gps_meters, onPhoto ? 0.22 : 0.08], [values.snap_meters, onPhoto ? 0.3 : 0.14]].forEach(function (band) {
                 L.polyline(route.points, {
@@ -325,308 +251,87 @@
         });
     }
 
-    function lineWarning(values) {
-        if (values.snap_meters < 10) {
-            return "Under 10 m, the arrow often leaves the line beside buildings, where GPS is often 10 to 30 m off, and visitors are told to go back to a path they are on.";
-        }
-        if (values.snap_meters > 25) {
-            return "Over 25 m, a visitor on another walkway nearby is still shown on this line, and a wrong turn shows later.";
-        }
-        if (values.weak_gps_meters > 35) {
-            return "Over 35 m with weak GPS, a wrong turn beside a building may show late.";
-        }
-        return "";
-    }
-
-    function renderLine() {
-        const card = el("campusLineCard");
-        card.hidden = !routes.loaded || Boolean(routes.unavailable);
-        if (card.hidden) {
-            return;
-        }
-        const editing = Boolean(routes.lineDraft);
-        el("campusLineView").hidden = editing;
-        el("campusLineEdit").hidden = !editing;
-        el("campusLineSnap").textContent = routes.line.snap_meters + " m";
-        el("campusLineWeak").textContent = routes.line.weak_gps_meters + " m";
-        el("campusLineShow").checked = routes.showBand;
-        el("campusLineChangeBtn").hidden = !routes.canEdit;
-        if (editing) {
-            const limits = routes.lineLimits;
-            const values = routes.lineDraft;
-            [["Snap", "snap_meters", limits.snap_min, limits.snap_max], ["Weak", "weak_gps_meters", limits.snap_min, limits.weak_gps_max]].forEach(function (field) {
-                [el("campusLine" + field[0] + "Number"), el("campusLine" + field[0] + "Range")].forEach(function (input) {
-                    input.min = String(field[2]);
-                    input.max = String(field[3]);
-                    if (document.activeElement !== input || input.type === "range") {
-                        input.value = String(values[field[1]]);
-                    }
-                });
-            });
-            el("campusLineSnapHint").textContent = "Each side of the line, " + limits.snap_min + " to " + limits.snap_max + " m.";
-            el("campusLineWeakHint").textContent = "When the phone says its GPS is weak, and while the visitor walks along the line. At most " + limits.weak_gps_max + " m.";
-            el("campusLineResetBtn").textContent = "Use the recommended " + limits.snap_default + " m and " + limits.weak_gps_default + " m";
-            const warning = lineWarning(values);
-            el("campusLineWarning").textContent = warning;
-            el("campusLineWarning").hidden = !warning;
-            el("campusLineSaveBtn").disabled = routes.lineSaving;
-        }
-    }
-
-    /** Takes a typed or slid number; the other distance moves along to stay in order. */
-    function setLineValue(which, text) {
-        if (!routes.lineDraft) {
-            return;
-        }
-        const value = Math.round(Number(text));
-        if (!Number.isFinite(value) || String(text).trim() === "") {
-            return;
-        }
-        const limits = routes.lineLimits;
-        const draft = routes.lineDraft;
-        if (which === "snap") {
-            draft.snap_meters = Math.min(limits.snap_max, Math.max(limits.snap_min, value));
-            draft.weak_gps_meters = Math.max(draft.weak_gps_meters, draft.snap_meters);
-        } else {
-            draft.weak_gps_meters = Math.min(limits.weak_gps_max, Math.max(limits.snap_min, value));
-            draft.snap_meters = Math.min(draft.snap_meters, draft.weak_gps_meters);
-        }
-        renderLine();
-        renderBand();
-    }
-
-    function openLineEditor(open) {
-        routes.lineDraft = open ? Object.assign({}, routes.line) : null;
-        el("campusLineSaved").hidden = true;
-        renderLine();
-        renderBand();
-    }
-
-    async function saveLine() {
-        if (!routes.lineDraft || routes.lineSaving) {
-            return;
-        }
-        routes.lineSaving = true;
-        renderLine();
-        try {
-            const response = await fetch("admin_route_line.php", {
-                method: "POST",
-                credentials: "same-origin",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(routes.lineDraft),
-            });
-            const data = await response.json();
-            if (!data || !data.success) {
-                message((data && data.message) || "The distances could not be saved.", true);
-                return;
+    /** What is being recorded, drawn, or checked. */
+    function drawWork(layer) {
+        layer.clearLayers();
+        if (R.recorder && R.rec) {
+            const color = core.officeColor(R.recOffice);
+            const points = R.rec.points;
+            if (points.length >= 2) {
+                L.polyline(points, { color: "#ffffff", weight: 9, opacity: 0.9, interactive: false }).addTo(layer);
+                L.polyline(points, { color: color, weight: 5, opacity: 1, interactive: false }).addTo(layer);
             }
-            routes.line = { snap_meters: Number(data.route_line.snap_meters), weak_gps_meters: Number(data.route_line.weak_gps_meters) };
-            routes.lineDraft = null;
-            message("");
-            el("campusLineSaved").textContent = data.message;
-            el("campusLineSaved").hidden = false;
-        } catch (error) {
-            message("Could not reach the server. Check the connection and try again.", true);
-        } finally {
-            routes.lineSaving = false;
-            renderLine();
-            renderBand();
-        }
-    }
-
-    /** While drawing a route: point to Satellite, when the server has Esri's key. */
-    function renderSatelliteTip() {
-        const tip = el("campusSatelliteTip");
-        if (tip) {
-            tip.hidden = !CampusSetup.satelliteAvailable();
-        }
-    }
-
-    /* ---------- Panel ---------- */
-
-    function showView(view) {
-        routes.view = view;
-        ["idle", "recording", "drawing", "review"].forEach(function (name) {
-            el("campusRoute" + name.charAt(0).toUpperCase() + name.slice(1)).hidden = name !== view;
-        });
-        if (view === "idle") {
-            CampusSetup.unlockMode();
-        } else {
-            CampusSetup.lockMode("routes", "Finish, save, or cancel the route in the Routes tab first.");
-        }
-        const mapElement = el("campusSetupMap");
-        mapElement.classList.toggle("is-drawing-route", view === "drawing");
-        // On a phone the map gets shorter while recording, so the controls stay in view.
-        mapElement.classList.toggle("is-recording-route", view === "recording");
-        mapElement.closest(".campus-setup-layout").classList.toggle("is-walking", view === "recording" || view === "review");
-        // On a phone or tablet, walking a route fills the screen: the map on top, the timer and
-        // I've arrived right under it. The page comes back once the route is saved or dropped.
-        if (view === "recording" && !CampusSetup.isExpanded() && window.matchMedia(SMALL_SCREEN).matches) {
-            routes.autoExpanded = true;
-            CampusSetup.setExpanded(true);
-        } else if (view === "idle" && routes.autoExpanded) {
-            routes.autoExpanded = false;
-            CampusSetup.setExpanded(false);
-        }
-        if (routes.map) {
-            window.requestAnimationFrame(function () {
-                routes.map.invalidateSize({ pan: false });
-            });
-        }
-        renderSatelliteTip();
-        renderSaved();
-    }
-
-    function fillOfficeSelect() {
-        const select = el("campusRouteOffice");
-        const current = select.value;
-        const names = CampusSetup.officeNames();
-        const pins = CampusSetup.officePins();
-        select.replaceChildren();
-        Object.keys(names).forEach(function (code) {
-            const option = document.createElement("option");
-            option.value = code;
-            const count = routes.list.filter(function (route) { return route.office_code === code; }).length;
-            option.textContent = names[code] + (pins[code] ? "" : " (no pin yet)") + (count ? " · " + count + " route" + (count === 1 ? "" : "s") : "");
-            select.appendChild(option);
-        });
-        if (names[current]) {
-            select.value = current;
-        }
-    }
-
-    function renderCoverage() {
-        const host = el("campusRouteCoverage");
-        host.replaceChildren();
-        const names = CampusSetup.officeNames();
-        const pins = CampusSetup.officePins();
-        const codes = Object.keys(names).filter(function (code) { return names[code].indexOf("(archived)") === -1; });
-        const covered = codes.filter(function (code) {
-            return routes.list.some(function (route) { return route.office_code === code; });
-        });
-        const title = document.createElement("strong");
-        title.textContent = "Routes for " + covered.length + " of " + codes.length + " department" + (codes.length === 1 ? "" : "s");
-        const chips = document.createElement("div");
-        chips.className = "campus-route-chips";
-        codes.forEach(function (code) {
-            const chip = document.createElement("span");
-            const has = covered.indexOf(code) !== -1;
-            // A route without a pin still guides visitors (to where the route ends), but the
-            // door may be elsewhere: shown as a warning.
-            const noPin = has && !pins[code];
-            chip.className = "campus-route-chip" + (has ? " has-route" : "") + (noPin ? " is-warning" : "");
-            chip.textContent = (noPin ? "⚠ " : (has ? "✓ " : "")) + names[code] + (noPin ? " · no pin" : "");
-            if (noPin) {
-                chip.title = "Visitors are guided to where its route ends. Place the pin at the door in the Offices tab.";
-            } else if (has) {
-                chip.style.borderColor = officeColor(code);
+            if (points.length) {
+                L.marker(points[0], { icon: startIcon(color), interactive: false, keyboard: false }).addTo(layer);
             }
-            chips.appendChild(chip);
-        });
-        host.append(title, chips);
+            if (R.rec.current) {
+                core.drawMe(layer, [R.rec.current.latitude, R.rec.current.longitude], R.rec.current.accuracy);
+            }
+        } else if (R.drawing) {
+            drawDrawing(layer);
+        } else if (R.draft && S.screen === "review") {
+            const draft = R.draft;
+            const points = reviewPoints(draft);
+            const color = core.officeColor(draft.officeCode);
+            if (draft.raw && !draft.manual && draft.clean) {
+                // The raw GPS track, thin and dashed, under the cleaned line.
+                L.polyline(draft.raw, { color: "#5f6b7a", weight: 2, dashArray: "4 5", opacity: 0.8, interactive: false }).addTo(layer);
+            }
+            L.polyline(points, { color: "#ffffff", weight: 9, opacity: 0.9, interactive: false }).addTo(layer);
+            L.polyline(points, { color: color, weight: 5, opacity: 1, interactive: false }).addTo(layer);
+            addArrows(layer, points, color);
+            L.marker(points[0], { icon: startIcon(color), interactive: false, keyboard: false }).addTo(layer);
+        }
     }
 
-    function routeDetail(route) {
-        const parts = [formatDistance(route.distance_meters), "about " + walkMinutes(route.distance_meters) + " min walk"];
-        parts.push(route.method === "drawn"
-            ? "drawn on map"
-            : "walked" + (route.average_accuracy_meters !== null ? " (GPS ±" + Math.round(route.average_accuracy_meters) + " m)" : ""));
-        const when = formatDate(route.updated_at || route.created_at);
-        const who = route.updated_by || route.created_by;
-        if (when || who) {
-            parts.push([when, who].filter(Boolean).join(" by "));
-        }
-        return parts.join(" · ");
-    }
-
-    function renderList() {
-        const host = el("campusRouteList");
-        host.replaceChildren();
-        if (!routes.list.length) {
-            const empty = document.createElement("p");
-            empty.className = "campus-setup-help";
-            empty.textContent = "No routes yet. Record the first one from the main gate to a department.";
-            host.appendChild(empty);
-            return;
-        }
-        const names = CampusSetup.officeNames();
-        const byOffice = {};
-        routes.list.forEach(function (route) {
-            (byOffice[route.office_code] = byOffice[route.office_code] || []).push(route);
-        });
-        Object.keys(byOffice).sort(function (a, b) {
-            return String(names[a] || a).localeCompare(String(names[b] || b));
-        }).forEach(function (code) {
-            const group = document.createElement("div");
-            group.className = "campus-route-group";
-            const heading = document.createElement("h4");
-            const swatch = document.createElement("i");
-            swatch.style.background = officeColor(code);
-            heading.append(swatch, document.createTextNode(names[code] || code));
-            group.appendChild(heading);
-            byOffice[code].forEach(function (route) {
-                const row = document.createElement("div");
-                row.className = "campus-route-row" + (route.id === routes.selectedId ? " is-selected" : "");
-                row.dataset.routeId = String(route.id);
-                const copy = document.createElement("div");
-                const title = document.createElement("strong");
-                title.textContent = route.name;
-                const detail = document.createElement("span");
-                detail.textContent = routeDetail(route);
-                copy.append(title, detail);
-                const actions = document.createElement("div");
-                actions.className = "campus-route-row-actions";
-                [["Show", function () { selectRoute(route.id, true); }],
-                    ["Edit", function () { editRoute(route); }],
-                    ["Delete", function () { deleteRoute(route); }]].forEach(function (item) {
-                    const button = document.createElement("button");
-                    button.type = "button";
-                    button.textContent = item[0];
-                    button.className = item[0] === "Delete" ? "is-danger" : "";
-                    button.setAttribute("aria-label", item[0] + " " + route.name);
-                    button.addEventListener("click", item[1]);
-                    actions.appendChild(button);
-                });
-                row.append(copy, actions);
-                group.appendChild(row);
+    function drawDrawing(layer) {
+        const drawing = R.drawing;
+        const color = core.officeColor(drawing.officeCode);
+        if (drawing.points.length >= 2) {
+            L.polyline(drawing.points, { color: "#ffffff", weight: 9, opacity: 0.9, interactive: false }).addTo(layer);
+            const line = L.polyline(drawing.points, { color: color, weight: 5, opacity: 1 }).addTo(layer);
+            // Clicking the line adds a point there, to reshape a stretch.
+            line.on("click", function (event) {
+                L.DomEvent.stopPropagation(event);
+                const point = [event.latlng.lat, event.latlng.lng];
+                const nearest = CampusGps.nearestOnPath(drawing.points, point);
+                if (nearest) {
+                    drawing.points.splice(nearest.segment, 0, point);
+                    drawingChanged();
+                }
             });
-            host.appendChild(group);
+            addArrows(layer, drawing.points, color);
+        }
+        drawing.points.forEach(function (point, index) {
+            const kind = index === 0 ? "is-start" : (index === drawing.points.length - 1 ? "is-end" : "");
+            const marker = L.marker(point, {
+                icon: vertexIcon(kind), draggable: true, keyboard: false, zIndexOffset: 500,
+                title: index === 0 ? "Start" : (index === drawing.points.length - 1 ? "End" : "Point " + (index + 1)),
+            });
+            marker.on("dragend", function () {
+                const position = marker.getLatLng();
+                drawing.points[index] = [position.lat, position.lng];
+                drawingChanged();
+            });
+            // Clicking a point removes it.
+            marker.on("click", function (event) {
+                L.DomEvent.stopPropagation(event);
+                drawing.points.splice(index, 1);
+                drawingChanged();
+            });
+            marker.addTo(layer);
         });
     }
 
-    function renderAll() {
-        if (routes.unavailable) {
-            el("campusRouteUnavailable").textContent = routes.unavailable;
-            el("campusRouteUnavailable").hidden = false;
-            el("campusRouteRecordBtn").disabled = true;
-            el("campusRouteDrawBtn").disabled = true;
-        } else {
-            el("campusRouteUnavailable").hidden = true;
-            el("campusRouteRecordBtn").disabled = false;
-            el("campusRouteDrawBtn").disabled = false;
+    function draw(layers) {
+        drawSaved(layers.routes);
+        if (S.screen === "settings" && (R.showBand || R.lineDraft) && map()) {
+            drawBand(layers.band);
         }
-        fillOfficeSelect();
-        renderCoverage();
-        renderList();
-        renderLine();
-        renderSaved();
+        drawWork(layers.work);
     }
 
-    function selectRoute(id, zoom) {
-        routes.selectedId = routes.selectedId === id && !zoom ? null : id;
-        const route = routes.list.find(function (item) { return item.id === id; });
-        if (zoom && route && route.points.length) {
-            routes.map.fitBounds(L.latLngBounds(route.points), { padding: [40, 40], maxZoom: 20 });
-        }
-        renderList();
-        renderSaved();
-        const row = document.querySelector('.campus-route-row[data-route-id="' + id + '"]');
-        if (row && routes.selectedId === id) {
-            row.scrollIntoView({ block: "nearest" });
-        }
-    }
-
-    /* ---------- Recording ---------- */
+    /* ---------- Recording by walking ---------- */
 
     function accuracyClass(accuracy) {
         if (accuracy === null || accuracy === undefined) {
@@ -635,63 +340,66 @@
         return accuracy <= 8 ? "is-good" : (accuracy <= 15 ? "is-fair" : "is-weak");
     }
 
-    function drawRecording(status) {
-        const layer = routes.layers.work;
-        layer.clearLayers();
-        const color = officeColor(routes.recordingOffice);
-        if (status.points.length >= 2) {
-            L.polyline(status.points, { color: "#ffffff", weight: 9, opacity: 0.9, interactive: false }).addTo(layer);
-            L.polyline(status.points, { color: color, weight: 5, opacity: 1, interactive: false }).addTo(layer);
+    function recordStatusText(status) {
+        if (status.state === "paused") {
+            return "Paused. Press Resume when you are back on the path.";
         }
-        if (status.points.length) {
-            L.marker(status.points[0], { icon: startIcon(color), interactive: false, keyboard: false }).addTo(layer);
+        if (!status.current) {
+            return "Waiting for GPS… Stand outdoors at the starting point.";
         }
-        if (status.current) {
-            const here = [status.current.latitude, status.current.longitude];
-            L.circle(here, {
-                radius: status.current.accuracy, color: "#2563eb", weight: 1, fillColor: "#2563eb", fillOpacity: 0.1, interactive: false,
-            }).addTo(layer);
-            L.marker(here, {
-                icon: L.divIcon({ className: "campus-me-dot", html: "<span></span>", iconSize: [18, 18], iconAnchor: [9, 9] }),
-                interactive: false,
-                keyboard: false,
-            }).addTo(layer);
+        if (status.lastFixAge !== null && status.lastFixAge > 10000) {
+            return "No GPS update for " + Math.round(status.lastFixAge / 1000) + " s. Keep this page open and the screen on.";
+        }
+        if (!status.points.length) {
+            return "Getting an accurate starting fix (needs ±20 m or better)…";
+        }
+        if (status.current.accuracy > 20) {
+            return "Recording, but skipping weak GPS readings (±" + Math.round(status.current.accuracy) + " m). Keep walking.";
+        }
+        return "Recording. Walk the way a visitor should go to " + core.officeName(R.recOffice) + ".";
+    }
+
+    function renderRecordStats() {
+        const status = R.rec;
+        if (S.screen !== "record" || !status) {
+            return;
+        }
+        const set = function (id, value) {
+            const node = el(id);
+            if (node) {
+                node.textContent = value;
+            }
+        };
+        set("ceRecTime", formatElapsed(status.elapsed));
+        set("ceRecDistance", formatDistance(status.distance));
+        set("ceRecGps", status.current ? "±" + Math.round(status.current.accuracy) + " m" : "—");
+        const gps = el("ceRecGps");
+        if (gps) {
+            gps.className = accuracyClass(status.current ? status.current.accuracy : null);
+        }
+        set("ceRecStatus", recordStatusText(status));
+        set("ceRecPoints", plural(status.points.length, "point", "points")
+            + (status.weak ? " · " + plural(status.weak, "weak reading", "weak readings") + " skipped" : ""));
+        set("ceRecPause", status.state === "paused" ? "Resume" : "Pause");
+        const dot = el("ceRecDot");
+        if (dot) {
+            dot.classList.toggle("is-paused", status.state === "paused");
         }
     }
 
     function onRecorderUpdate(status) {
-        routes.lastRecorderStatus = status;
-        if (routes.view !== "recording") {
+        R.rec = status;
+        if (!R.recorder) {
             return;
         }
-        el("campusRecTime").textContent = formatElapsed(status.elapsed);
-        el("campusRecDistance").textContent = formatDistance(status.distance);
-        const accuracyBox = el("campusRecAccuracy");
-        accuracyBox.textContent = status.current ? "±" + Math.round(status.current.accuracy) + " m" : "—";
-        accuracyBox.className = accuracyClass(status.current ? status.current.accuracy : null);
-        let text;
-        if (status.state === "paused") {
-            text = "Paused. Press Resume when you are back on the path.";
-        } else if (!status.current) {
-            text = "Waiting for GPS… Stand outdoors at the starting point.";
-        } else if (status.lastFixAge !== null && status.lastFixAge > 10000) {
-            text = "No GPS update for " + Math.round(status.lastFixAge / 1000) + " s. Keep this page open and the screen on.";
-        } else if (!status.points.length) {
-            text = "Getting an accurate starting fix (needs ±20 m or better)…";
-        } else if (status.current.accuracy > 20) {
-            text = "Recording, but skipping weak GPS readings (±" + Math.round(status.current.accuracy) + " m). Keep walking.";
-        } else {
-            text = "Recording. Walk the way a visitor should go to " + officeName(routes.recordingOffice) + ".";
-        }
-        el("campusRecStatus").textContent = text;
-        el("campusRecPauseBtn").textContent = status.state === "paused" ? "Resume" : "Pause";
-        el("campusRecPoints").textContent = status.points.length + " point" + (status.points.length === 1 ? "" : "s")
-            + (status.weak ? " · " + status.weak + " weak reading" + (status.weak === 1 ? "" : "s") + " skipped" : "");
-        drawRecording(status);
-        if (status.current && Date.now() > routes.followPausedUntil) {
+        renderRecordStats();
+        drawWork(core.layers.work);
+        core.renderBanner();
+        // The map follows the walker unless the admin moved it by hand in the last 15 s.
+        if (status.current && Date.now() > R.followPausedUntil && map()) {
             const here = [status.current.latitude, status.current.longitude];
-            if (!routes.map.getBounds().pad(-0.25).contains(here)) {
-                routes.map.panTo(here);
+            if (!map().getBounds().pad(-0.25).contains(here)) {
+                map().panTo(here);
             }
         }
         schedulePersist();
@@ -699,62 +407,92 @@
 
     function onRecorderError(error) {
         if (error && error.code === 1) {
-            message(CampusGps.errorMessage(error), true);
-            if (routes.recorder && !routes.recorder.status().points.length) {
-                cancelRecording(true);
+            core.toast(CampusGps.errorMessage(error), "error");
+            if (R.recorder && !R.recorder.status().points.length) {
+                endRecording();
             }
         }
     }
 
-    function startRecording(restored) {
+    function startRecording(code, restored) {
         const reason = CampusGps.unavailableReason();
         if (reason) {
-            message(reason + " On this computer you can use Draw on the map instead.", true);
+            core.toast(reason + " On this computer, draw the route on the map instead.", "error");
             return;
         }
-        const officeCode = restored ? restored.officeCode : el("campusRouteOffice").value;
-        if (!officeCode) {
-            message("Choose the destination department first.", true);
+        if (busy()) {
+            core.toast(busy(), "error");
             return;
         }
-        message("");
-        routes.recordingOffice = officeCode;
-        routes.selectedId = null;
-        routes.recorder = CampusGps.createRecorder({ onUpdate: onRecorderUpdate, onError: onRecorderError });
-        el("campusRecTitle").textContent = "Recording a route to " + officeName(officeCode);
-        showView("recording");
+        core.stopMode();
+        R.shownId = null;
+        R.recOffice = code;
+        R.rec = null;
+        R.recNote = "wakeLock" in navigator ? "" : "This browser cannot keep the screen on by itself. Tap the screen now and then so it does not sleep.";
+        R.recorder = CampusGps.createRecorder({ onUpdate: onRecorderUpdate, onError: onRecorderError });
+        S.screen = "record";
+        S.code = code;
+        core.setMode({ kind: "record", code: code }, false);
+        el("ceScroll").scrollTop = 0;
+        // On a phone or tablet, walking fills the screen: the map on top, the timer and I've
+        // arrived right under it. The page comes back once the route is saved or dropped.
+        if (core.smallScreen() && !core.isExpanded()) {
+            R.autoExpanded = true;
+            core.setExpanded(true);
+        }
+        core.render();
         if (restored && restored.recording) {
-            routes.recorder.restore(restored.recording);
-            message("Your unfinished recording is back, paused. Walk back to where it stopped, then press Resume.", false);
+            R.recorder.restore(restored.recording);
+            core.toast("Your unfinished recording is back, paused. Walk back to where it stopped, then press Resume.");
         } else {
-            routes.recorder.start();
-            routes.map.setZoom(Math.max(routes.map.getZoom(), 19));
+            R.recorder.start();
+            map().setZoom(Math.max(map().getZoom(), 19));
         }
-        if (!("wakeLock" in navigator)) {
-            el("campusRecStatus").textContent = "This browser cannot keep the screen on by itself; tap the screen now and then so it does not sleep.";
+    }
+
+    /** Stops the recorder and goes back to the office's page. */
+    function endRecording() {
+        const code = R.recOffice;
+        if (R.recorder) {
+            R.recorder.stop();
+        }
+        R.recorder = null;
+        R.rec = null;
+        clearDraft();
+        core.stopMode();
+        restoreSize();
+        S.screen = "office";
+        S.code = code;
+        core.render();
+        core.frameMap();
+    }
+
+    function restoreSize() {
+        if (R.autoExpanded) {
+            R.autoExpanded = false;
+            core.setExpanded(false);
         }
     }
 
     function finishRecording() {
-        const recorder = routes.recorder;
+        const recorder = R.recorder;
         if (!recorder) {
             return;
         }
         recorder.addCurrent();
         const status = recorder.status();
         if (status.points.length < 2 || status.distance < 2) {
-            message("The route is too short so far. Walk to the department, then press I've arrived.", true);
+            core.toast("The route is too short so far. Walk to the department, then press I've arrived.", "error");
             return;
         }
         const final = recorder.stop();
-        routes.recorder = null;
-        routes.layers.work.clearLayers();
-        const officeCode = routes.recordingOffice;
-        const raw = final.points;
+        R.recorder = null;
+        R.rec = null;
+        core.stopMode();
         openReview({
-            officeCode: officeCode,
+            officeCode: R.recOffice,
             method: "walked",
-            raw: raw,
+            raw: final.points,
             manual: false,
             clean: true,
             points: null,
@@ -767,138 +505,103 @@
         });
     }
 
-    // Asks only when there is something to lose; without a question it finishes straight away.
-    async function cancelRecording(skipConfirm) {
-        if (!skipConfirm && routes.recorder && routes.recorder.status().points.length > 1
-            && !(await AppDialog.confirm({
-                title: "Discard this recording?",
-                message: "The path recorded so far will be lost.",
-                confirmLabel: "Discard recording",
-                cancelLabel: "Keep recording",
-                danger: true,
-            }))) {
-            return;
-        }
-        if (routes.recorder) {
-            routes.recorder.stop();
-            routes.recorder = null;
-        }
-        routes.layers.work.clearLayers();
-        clearDraft();
-        showView("idle");
-        renderAll();
+    function recordHtml() {
+        const status = R.rec;
+        const paused = Boolean(status && status.state === "paused");
+        const name = core.officeName(S.code);
+        return '<header class="ce-ph"><h2><span class="ce-rec-dot' + (paused ? " is-paused" : "") + '" id="ceRecDot" aria-hidden="true"></span>Recording a route</h2>'
+            + "<p>To " + esc(name) + ". Walk from the gate the way a visitor should go, through doors and around buildings.</p></header>"
+            + '<div class="ce-stats"><div><span>Time</span><strong id="ceRecTime">0:00</strong></div><div><span>Distance</span><strong id="ceRecDistance">0 m</strong></div>'
+            + '<div><span>GPS</span><strong id="ceRecGps">—</strong></div></div>'
+            + '<p class="ce-step-note" id="ceRecStatus" role="status">Waiting for GPS…</p>'
+            + '<p class="ce-step-note" id="ceRecPoints">0 points</p>'
+            + (R.recNote ? '<p class="ce-warn">' + esc(R.recNote) + "</p>" : "")
+            + '<div class="ce-actions"><button class="ofc-btn is-small is-quiet" type="button" data-act="rec-pause" id="ceRecPause">' + (paused ? "Resume" : "Pause") + "</button>"
+            + '<button class="ofc-btn is-small is-quiet" type="button" data-act="rec-undo">Undo last 10 m</button></div>'
+            + '<button class="ofc-btn is-primary is-full ce-big" type="button" data-act="rec-finish">I\'ve arrived</button>'
+            + '<div class="ce-inline"><button class="ce-textbtn is-danger" type="button" data-act="rec-cancel">Cancel recording</button></div>'
+            + '<p class="ce-step-note">Keep this page open and the screen on while you walk; phones stop sharing a web page\'s location when the screen sleeps. Pause while you wait at a door; Undo if you took a wrong turn.</p>';
     }
 
-    /* ---------- Drawing and editing ---------- */
-
-    function vertexIcon(kind) {
-        return L.divIcon({ className: "campus-route-vertex " + kind, html: "<span></span>", iconSize: [16, 16], iconAnchor: [8, 8] });
-    }
-
-    function renderDrawing() {
-        const drawing = routes.drawing;
-        const layer = routes.layers.work;
-        layer.clearLayers();
-        const color = officeColor(drawing.officeCode);
-        if (drawing.points.length >= 2) {
-            L.polyline(drawing.points, { color: "#ffffff", weight: 9, opacity: 0.9, interactive: false }).addTo(layer);
-            const line = L.polyline(drawing.points, { color: color, weight: 5, opacity: 1 }).addTo(layer);
-            // Clicking the line adds a point there, to reshape a stretch.
-            line.on("click", function (event) {
-                L.DomEvent.stopPropagation(event);
-                const point = [event.latlng.lat, event.latlng.lng];
-                const nearest = CampusGps.nearestOnPath(drawing.points, point);
-                if (nearest) {
-                    drawing.points.splice(nearest.segment, 0, point);
-                    renderDrawing();
-                }
-            });
-            addArrows(layer, drawing.points, color);
-        }
-        drawing.points.forEach(function (point, index) {
-            const kind = index === 0 ? "is-start" : (index === drawing.points.length - 1 ? "is-end" : "");
-            const marker = L.marker(point, { icon: vertexIcon(kind), draggable: true, keyboard: false, zIndexOffset: 500 });
-            marker.on("dragend", function () {
-                const position = marker.getLatLng();
-                drawing.points[index] = [position.lat, position.lng];
-                renderDrawing();
-            });
-            // Clicking a point removes it.
-            marker.on("click", function (event) {
-                L.DomEvent.stopPropagation(event);
-                drawing.points.splice(index, 1);
-                renderDrawing();
-            });
-            marker.addTo(layer);
-        });
-        const length = CampusGps.pathLength(drawing.points);
-        el("campusDrawCount").textContent = drawing.points.length + " point" + (drawing.points.length === 1 ? "" : "s")
-            + " · " + formatDistance(length);
-        el("campusDrawFinishBtn").disabled = drawing.points.length < 2;
-        schedulePersist();
-    }
+    /* ---------- Drawing on the map ---------- */
 
     function startDrawing(options) {
-        const officeCode = options.officeCode || el("campusRouteOffice").value;
+        const officeCode = options.officeCode;
         if (!officeCode) {
-            message("Choose the destination department first.", true);
             return;
         }
-        message("");
-        routes.selectedId = null;
-        routes.drawing = {
+        if (busy()) {
+            core.toast(busy(), "error");
+            return;
+        }
+        core.stopMode();
+        R.shownId = null;
+        const points = (options.points || []).map(function (point) { return [Number(point[0]), Number(point[1])]; });
+        R.drawing = {
             officeCode: officeCode,
-            points: (options.points || []).map(function (point) { return [Number(point[0]), Number(point[1])]; }),
+            points: points,
             editingId: options.editingId || null,
             method: options.method || "drawn",
             name: options.name || null,
             startLabel: options.startLabel === undefined ? null : options.startLabel,
             duration: options.duration === undefined ? null : options.duration,
             accuracy: options.accuracy === undefined ? null : options.accuracy,
+            original: options.editingId ? JSON.stringify(points) : "[]",
         };
-        el("campusDrawTitle").textContent = (routes.drawing.editingId ? "Editing a route to " : "Drawing a route to ") + officeName(officeCode);
-        showView("drawing");
-        renderDrawing();
-        if (routes.drawing.points.length >= 2) {
-            routes.map.fitBounds(L.latLngBounds(routes.drawing.points), { padding: [40, 40], maxZoom: 20 });
+        S.screen = "office";
+        S.code = officeCode;
+        core.setMode({ kind: "draw", code: officeCode }, true);
+        el("ceScroll").scrollTop = 0;
+        core.render();
+        if (points.length >= 2) {
+            map().fitBounds(L.latLngBounds(points), { padding: [40, 40], maxZoom: 20 });
         }
+        schedulePersist();
     }
 
-    function editRoute(route) {
-        startDrawing({
-            officeCode: route.office_code,
-            points: route.points,
-            editingId: route.id,
-            method: route.method,
-            name: route.name,
-            startLabel: route.start_label,
-            duration: route.duration_seconds,
-            accuracy: route.average_accuracy_meters,
-        });
+    /** After a point was added, moved, or removed: the line and the bar's count. */
+    function drawingChanged() {
+        drawWork(core.layers.work);
+        core.renderBanner();
+        schedulePersist();
     }
 
-    function onMapClick(event) {
-        if (CampusSetup.mode() !== "routes") {
+    function drawingEdited() {
+        return Boolean(R.drawing) && JSON.stringify(R.drawing.points) !== R.drawing.original && R.drawing.points.length > 0;
+    }
+
+    function endDrawing() {
+        R.drawing = null;
+        clearDraft();
+        core.stopMode();
+    }
+
+    async function cancelDrawing() {
+        if (!R.drawing) {
             return;
         }
-        if (routes.view === "drawing" && routes.drawing) {
-            routes.drawing.points.push([event.latlng.lat, event.latlng.lng]);
-            renderDrawing();
-        } else if (routes.view === "idle" && routes.selectedId) {
-            routes.selectedId = null;
-            renderList();
-            renderSaved();
+        if (drawingEdited() && R.drawing.points.length > 1 && !(await AppDialog.confirm({
+            title: R.drawing.editingId ? "Stop changing the route?" : "Stop drawing?",
+            message: R.drawing.editingId ? "The route stays as it was." : "The points you placed are not kept.",
+            confirmLabel: R.drawing.editingId ? "Stop changing" : "Stop drawing",
+            cancelLabel: "Keep drawing",
+            danger: true,
+        }))) {
+            return;
         }
+        endDrawing();
+        core.render();
+        core.frameMap();
     }
 
     function finishDrawing() {
-        const drawing = routes.drawing;
+        const drawing = R.drawing;
         if (!drawing || drawing.points.length < 2) {
-            message("Add at least a start and an end point.", true);
+            core.toast("Add at least a start and an end point.", "error");
             return;
         }
-        routes.layers.work.clearLayers();
-        routes.drawing = null;
+        R.drawing = null;
+        core.stopMode();
         openReview({
             officeCode: drawing.officeCode,
             method: drawing.method,
@@ -915,25 +618,20 @@
         });
     }
 
-    async function cancelDrawing() {
-        if (routes.drawing && !routes.drawing.editingId && routes.drawing.points.length > 1
-            && !(await AppDialog.confirm({
-                title: "Discard this drawing?",
-                message: "The points you placed will be lost.",
-                confirmLabel: "Discard drawing",
-                cancelLabel: "Keep drawing",
-                danger: true,
-            }))) {
-            return;
-        }
-        routes.drawing = null;
-        routes.layers.work.clearLayers();
-        clearDraft();
-        showView("idle");
-        renderAll();
+    function editRoute(route) {
+        startDrawing({
+            officeCode: route.office_code,
+            points: route.points,
+            editingId: route.id,
+            method: route.method,
+            name: route.name,
+            startLabel: route.start_label,
+            duration: route.duration_seconds,
+            accuracy: route.average_accuracy_meters,
+        });
     }
 
-    /* ---------- Review ---------- */
+    /* ---------- Checking a route before saving it ---------- */
 
     /** The points to save: the walked path, optionally smoothed and thinned, or the drawn one. */
     function reviewPoints(draft) {
@@ -945,8 +643,8 @@
 
     function reviewWarnings(draft, points) {
         const warnings = [];
-        const name = officeName(draft.officeCode);
-        const pin = CampusSetup.officePins()[draft.officeCode];
+        const name = core.officeName(draft.officeCode);
+        const pin = S.pins[draft.officeCode];
         const end = points[points.length - 1];
         if (pin) {
             const fromPin = CampusGps.distanceMeters(end, [pin.latitude, pin.longitude]);
@@ -954,156 +652,154 @@
                 warnings.push("Ends " + Math.round(fromPin) + " m from the " + name + " pin. If the pin is at the right door, the route stops early; if not, move the pin.");
             }
         } else {
-            warnings.push(name + " has no pin yet: saving this route places it where the route ends. If the door is elsewhere, move the pin later in the Offices tab.");
+            warnings.push(name + " has no pin yet. Saving places the pin where the route ends.");
         }
-        const gates = CampusSetup.gates();
-        if (!gates.length) {
-            warnings.push("No gates are placed yet. Add them in the Gates tab so routes begin at a known entrance.");
+        if (!S.gates.length) {
+            warnings.push("No gates yet. Routes usually begin at a gate.");
         } else {
-            const gate = nearestGate(points[0]);
+            const gate = core.nearestGate(points[0]);
             if (gate && gate.distance > START_GATE_RADIUS) {
                 warnings.push("Starts " + Math.round(gate.distance) + " m from the nearest gate (" + gate.name + "). Visitors usually begin at a gate.");
             }
         }
         if (draft.method === "walked" && draft.accuracy !== null && draft.accuracy > 10) {
-            warnings.push("GPS was weak along the way (average ±" + Math.round(draft.accuracy) + " m). If the line looks off, record it again outdoors or adjust the points.");
+            warnings.push("GPS was weak along the way (±" + Math.round(draft.accuracy) + " m on average). If the line looks off, adjust the points.");
         }
-        const outside = points.filter(function (point) { return metersFromBoundary(point) > EDGE_TOLERANCE; }).length;
+        const outside = points.filter(function (point) { return core.metersOutside(point) > EDGE_TOLERANCE; }).length;
         if (outside) {
-            warnings.push(outside + " point" + (outside === 1 ? " is" : "s are") + " more than " + EDGE_TOLERANCE + " m outside the campus boundary; the route cannot be saved like that.");
+            warnings.push(plural(outside, "point is", "points are") + " more than " + EDGE_TOLERANCE + " m outside the campus boundary. Adjust the points, or the boundary, to save it.");
         }
-        return warnings;
+        return { list: warnings, blocked: outside > 0 };
     }
 
-    function renderReview() {
-        const draft = routes.draft;
-        const points = reviewPoints(draft);
-        const distance = CampusGps.pathLength(points);
-        const layer = routes.layers.work;
-        layer.clearLayers();
-        const color = officeColor(draft.officeCode);
-        if (draft.raw && !draft.manual && draft.clean) {
-            // The raw GPS track, thin and dashed, under the cleaned line.
-            L.polyline(draft.raw, { color: "#5f6b7a", weight: 2, dashArray: "4 5", opacity: 0.8, interactive: false }).addTo(layer);
-        }
-        L.polyline(points, { color: "#ffffff", weight: 9, opacity: 0.9, interactive: false }).addTo(layer);
-        L.polyline(points, { color: color, weight: 5, opacity: 1, interactive: false }).addTo(layer);
-        addArrows(layer, points, color);
-        L.marker(points[0], { icon: startIcon(color), interactive: false, keyboard: false }).addTo(layer);
-
-        el("campusReviewTitle").textContent = (draft.editingId ? "Save changes to the route to " : "New route to ") + officeName(draft.officeCode);
-        el("campusReviewDistance").textContent = formatDistance(distance);
-        el("campusReviewWalk").textContent = walkMinutes(distance) + " min";
-        el("campusReviewPoints").textContent = String(points.length);
-        el("campusReviewCleanWrap").hidden = !draft.raw || draft.manual;
-        el("campusReviewClean").checked = Boolean(draft.clean);
-
-        const warningList = el("campusReviewWarnings");
-        warningList.replaceChildren();
-        reviewWarnings(draft, points).forEach(function (text) {
-            const item = document.createElement("li");
-            item.textContent = text;
-            warningList.appendChild(item);
-        });
-        warningList.hidden = !warningList.children.length;
-
-        // Without a pin, saving places one where the route ends (saveReview). A walked route
-        // can also move an existing pin to where the admin stopped.
-        const pin = CampusSetup.officePins()[draft.officeCode];
-        const end = points[points.length - 1];
+    /** Whether a walked route may move an existing pin to where the admin stopped, and if so by default. */
+    function pinChoice(draft, points) {
+        const pin = S.pins[draft.officeCode];
         const endAccuracy = draft.endAccuracy;
-        const canMovePin = Boolean(pin) && draft.method === "walked" && !draft.manual && endAccuracy !== null && endAccuracy <= 12;
-        const pinWrap = el("campusReviewPinWrap");
-        pinWrap.hidden = !canMovePin;
-        if (canMovePin) {
+        const can = Boolean(pin) && draft.method === "walked" && !draft.manual && endAccuracy !== null && endAccuracy !== undefined && endAccuracy <= 12;
+        if (can && draft.movePin === undefined) {
+            const end = points[points.length - 1];
             const far = CampusGps.distanceMeters(end, [pin.latitude, pin.longitude]) > 5;
-            el("campusReviewPinText").textContent = "Move the " + officeName(draft.officeCode)
-                + " pin to where you stopped (GPS ±" + Math.round(endAccuracy) + " m)";
-            if (draft.movePin === undefined) {
-                // A pin taken standing still (several GPS readings averaged) beats one reading at the end of a walk.
-                const pinIsBetter = pin && pin.placed_by === "gps" && pin.accuracy_meters !== null && pin.accuracy_meters <= endAccuracy;
-                draft.movePin = far && !pinIsBetter;
-            }
-            el("campusReviewPin").checked = Boolean(draft.movePin);
+            // A pin taken standing still (several GPS readings averaged) beats one reading at the end of a walk.
+            const pinIsBetter = pin.placed_by === "gps" && pin.accuracy_meters !== null && pin.accuracy_meters <= endAccuracy;
+            draft.movePin = far && !pinIsBetter;
         }
-        schedulePersist();
+        return can;
     }
 
     function openReview(draft) {
-        routes.draft = draft;
         const points = reviewPoints(draft);
         if (draft.startLabel === null || draft.startLabel === undefined) {
             draft.startLabel = defaultStartLabel(points);
-            // "Starts at" follows the line's first point (for example after Reverse direction)
-            // until the admin types a start.
+            // "Starts at" follows the line's first point until the admin types a start.
             draft.autoStart = true;
         }
         if (!draft.name) {
             draft.name = defaultRouteName(draft, draft.startLabel);
-            // The name follows the "Starts at" field until the admin types their own.
+            // The name follows "Starts at" until the admin types their own.
             draft.autoName = true;
         }
-        el("campusReviewName").value = draft.name;
-        el("campusReviewStart").value = draft.startLabel || "";
-        fillGateNames();
-        showView("review");
-        renderReview();
-        routes.map.fitBounds(L.latLngBounds(points), { padding: [40, 40], maxZoom: 20 });
+        R.draft = draft;
+        R.saveError = "";
+        restoreSize();
+        S.screen = "review";
+        S.code = draft.officeCode;
+        el("ceScroll").scrollTop = 0;
+        core.render();
+        map().fitBounds(L.latLngBounds(points), { padding: [40, 40], maxZoom: 20 });
+        schedulePersist();
     }
 
-    function fillGateNames() {
-        const list = el("campusGateNames");
-        list.replaceChildren();
-        CampusSetup.gates().map(function (gate) { return gate.name; }).concat(["Guard house"]).forEach(function (name) {
-            const option = document.createElement("option");
-            option.value = name;
-            list.appendChild(option);
-        });
+    function reviewHtml() {
+        const draft = R.draft;
+        if (!draft) {
+            return "";
+        }
+        const name = core.officeName(draft.officeCode);
+        const points = reviewPoints(draft);
+        const length = CampusGps.pathLength(points);
+        const warnings = reviewWarnings(draft, points);
+        const canMovePin = pinChoice(draft, points);
+        const gateNames = S.gates.map(function (gate) { return gate.name; }).concat(["Guard house"]);
+        return '<header class="ce-ph"><h2>' + (draft.editingId ? "Check the route" : "New route to " + esc(name)) + "</h2>"
+            + "<p>" + (draft.method === "walked" ? "Recorded by walking. " : "Drawn on the map. ") + "Check the line on the map, then save.</p></header>"
+            + '<div class="ce-stats"><div><span>Distance</span><strong>' + formatDistance(length) + "</strong></div>"
+            + "<div><span>Walk</span><strong>~" + walkMinutes(length) + " min</strong></div>"
+            + "<div><span>Points</span><strong>" + points.length + "</strong></div></div>"
+            + (warnings.list.length ? '<ul class="ce-warn">' + warnings.list.map(function (text) { return "<li>" + esc(text) + "</li>"; }).join("") + "</ul>" : "")
+            + (draft.raw && !draft.manual ? '<label class="ce-check"><input type="checkbox" id="ceClean"' + (draft.clean ? " checked" : "") + "><span>Smooth out GPS wobble (the dashed line is the raw GPS track)</span></label>" : "")
+            + '<label class="ce-field" for="ceRouteName">Route name<input id="ceRouteName" type="text" maxlength="120" autocomplete="off" value="' + esc(draft.name) + '"></label>'
+            + '<label class="ce-field" for="ceRouteStart">Starts at<input id="ceRouteStart" type="text" maxlength="100" list="ceGateNames" placeholder="e.g. Main Gate" autocomplete="off" value="' + esc(draft.startLabel || "") + '">'
+            + '<datalist id="ceGateNames">' + gateNames.map(function (gate) { return '<option value="' + esc(gate) + '">'; }).join("") + "</datalist></label>"
+            + (canMovePin ? '<label class="ce-check"><input type="checkbox" id="ceMovePin"' + (draft.movePin ? " checked" : "") + "><span>Move the " + esc(name)
+                + " pin to where you stopped (GPS ±" + Math.round(draft.endAccuracy) + " m)</span></label>" : "")
+            + (R.saveError ? '<p class="ce-error" role="alert">' + esc(R.saveError) + "</p>" : "")
+            + '<button class="ofc-btn is-primary is-full" type="button" data-act="route-save"' + (warnings.blocked || R.saving ? " disabled" : "") + ">" + (R.saving ? "Saving…" : "Save route") + "</button>"
+            + '<div class="ce-inline"><button class="ce-textbtn" type="button" data-act="route-adjust">Adjust points</button>'
+            + '<button class="ce-textbtn is-danger" type="button" data-act="route-discard">Discard</button></div>';
     }
 
     function adjustReview() {
-        const draft = routes.draft;
-        const points = reviewPoints(draft);
+        const draft = R.draft;
+        if (!draft) {
+            return;
+        }
+        R.draft = null;
         startDrawing({
             officeCode: draft.officeCode,
-            points: points,
+            points: reviewPoints(draft),
             editingId: draft.editingId,
             method: draft.method,
-            name: draft.autoName ? null : (el("campusReviewName").value.trim() || draft.name),
-            startLabel: draft.autoStart ? null : el("campusReviewStart").value.trim(),
+            name: draft.autoName ? null : draft.name,
+            startLabel: draft.autoStart ? null : draft.startLabel,
             duration: draft.duration,
             accuracy: draft.accuracy,
         });
-        routes.draft = null;
+        // Not a fresh drawing: Cancel must ask before dropping it.
+        if (R.drawing) {
+            R.drawing.original = "[]";
+        }
+    }
+
+    async function confirmDiscardReview() {
+        const editing = Boolean(R.draft && R.draft.editingId);
+        return AppDialog.confirm(editing
+            ? { title: "Discard these changes?", message: "The route stays as it was.", confirmLabel: "Discard changes", cancelLabel: "Keep editing", danger: true }
+            : { title: "Discard this route?", message: "It is not saved, and visitors won't get it.", confirmLabel: "Discard route", cancelLabel: "Keep route", danger: true });
     }
 
     async function discardReview() {
-        const editing = Boolean(routes.draft && routes.draft.editingId);
-        if (!(await AppDialog.confirm(editing
-            ? { title: "Discard these changes?", message: "The route stays as it was.", confirmLabel: "Discard changes", cancelLabel: "Keep editing", danger: true }
-            : { title: "Discard this route?", message: "It hasn't been saved and will be lost.", confirmLabel: "Discard route", cancelLabel: "Keep route", danger: true }))) {
+        if (!R.draft || !(await confirmDiscardReview())) {
             return;
         }
-        routes.draft = null;
-        routes.layers.work.clearLayers();
+        const code = R.draft.officeCode;
+        R.draft = null;
         clearDraft();
-        showView("idle");
-        renderAll();
+        core.go("office", code);
     }
 
     async function saveReview() {
-        const draft = routes.draft;
-        const points = reviewPoints(draft);
-        const name = el("campusReviewName").value.trim();
-        const startLabel = el("campusReviewStart").value.trim();
-        if (!name) {
-            message("Give the route a name.", true);
-            el("campusReviewName").focus();
+        const draft = R.draft;
+        if (!draft || R.saving) {
             return;
         }
-        const movePin = !el("campusReviewPinWrap").hidden && el("campusReviewPin").checked;
-        const button = el("campusReviewSaveBtn");
-        button.disabled = true;
+        const points = reviewPoints(draft);
+        const name = String(draft.name || "").trim();
+        const startLabel = String(draft.startLabel || "").trim();
+        if (!name) {
+            R.saveError = "Give the route a name.";
+            core.renderPanel();
+            core.focusSoon("ceRouteName");
+            return;
+        }
+        if (reviewWarnings(draft, points).blocked) {
+            return;
+        }
+        const movePin = pinChoice(draft, points) && Boolean(draft.movePin);
+        R.saving = true;
+        R.saveError = "";
+        core.renderPanel();
+        let saved = null;
         try {
             const response = await fetch("admin_save_campus_route.php", {
                 method: "POST",
@@ -1122,58 +818,61 @@
             });
             const data = await response.json();
             if (!data || !data.success || !data.route) {
-                message((data && data.message) || "Could not save the route.", true);
-                return;
-            }
-            const saved = data.route;
-            const index = routes.list.findIndex(function (route) { return route.id === saved.id; });
-            if (index === -1) {
-                routes.list.push(saved);
+                R.saveError = (data && data.message) || "Could not save the route.";
             } else {
-                routes.list[index] = saved;
+                saved = data.route;
             }
-            routes.draft = null;
-            routes.selectedId = saved.id;
-            routes.layers.work.clearLayers();
-            clearDraft();
-            showView("idle");
-            renderAll();
-            let text = "Saved \"" + saved.name + "\" (" + formatDistance(saved.distance_meters) + ").";
-            // A department needs a pin as the visitor's destination: one without a pin gets it
-            // where this route ends, the door the admin walked to.
-            const hadPin = Boolean(CampusSetup.officePins()[saved.office_code]);
-            const routeEnd = points[points.length - 1];
-            if ((!hadPin || movePin) && !CampusSetup.isInsideBoundary(routeEnd)) {
-                // A route may end a little past the boundary line; a pin must be inside it.
-                message(text + " This route ends outside the campus boundary, so the " + officeName(saved.office_code)
-                    + " pin was " + (hadPin ? "not moved" : "not placed") + ". Place it at the door inside the boundary in the"
-                    + " Offices tab, or extend the boundary.", true);
-                return;
-            }
-            if (!hadPin || movePin) {
-                const walked = draft.method === "walked" && !draft.manual;
-                CampusSetup.setOfficePin(saved.office_code, routeEnd, walked ? draft.endAccuracy : null);
-                // On failure the campus map's own message (for example, outside the boundary) stays.
-                if (!(await CampusSetup.save())) {
-                    return;
-                }
-                text += hadPin
-                    ? " The " + officeName(saved.office_code) + " pin now sits where you stopped."
-                    : " " + officeName(saved.office_code) + " had no pin, so it was placed where this route ends;"
-                        + " if the door is elsewhere, move it in the Offices tab.";
-            }
-            message(text, false);
         } catch (error) {
-            message("Could not reach the server. The route is kept here; try Save again.", true);
-        } finally {
-            button.disabled = false;
+            R.saveError = "Could not reach the server. The route is kept here; try Save route again.";
         }
+        R.saving = false;
+        if (!saved) {
+            core.renderPanel();
+            core.toast(R.saveError, "error");
+            return;
+        }
+        const index = R.list.findIndex(function (route) { return route.id === saved.id; });
+        if (index === -1) {
+            R.list.push(saved);
+        } else {
+            R.list[index] = saved;
+        }
+        R.draft = null;
+        clearDraft();
+        await core.go("office", saved.office_code);
+        let text = "Saved “" + saved.name + "” (" + formatDistance(saved.distance_meters) + ").";
+        // A department needs a pin as the visitor's destination: one without a pin gets it where
+        // this route ends, the door the admin walked to.
+        const office = core.officeName(saved.office_code);
+        const hadPin = Boolean(S.pins[saved.office_code]);
+        const routeEnd = points[points.length - 1];
+        if ((!hadPin || movePin) && !core.inBoundary(routeEnd)) {
+            // A route may end a little past the boundary line; a pin must be inside it.
+            core.toast(text + " It ends outside the campus boundary, so the " + office + " pin was " + (hadPin ? "not moved" : "not placed")
+                + ". Place it at the door inside the boundary (step 1), or extend the boundary.", "error");
+        } else if (!hadPin || movePin) {
+            const walked = draft.method === "walked" && !draft.manual;
+            core.setOfficePin(saved.office_code, routeEnd, walked ? draft.endAccuracy : null);
+            core.render();
+            // On failure, the map's own message (in the yellow bar) says why.
+            if (await core.saveMap()) {
+                core.toast(text + (hadPin
+                    ? " The " + office + " pin now sits where you stopped."
+                    : " " + office + " had no pin, so it was placed where this route ends. If the door is elsewhere, drag the pin."));
+            }
+        } else {
+            core.toast(text);
+        }
+        document.dispatchEvent(new CustomEvent("campus:updated"));
     }
 
     async function deleteRoute(route) {
+        const others = routesFor(route.office_code).length - 1;
+        const office = core.officeName(route.office_code);
         if (!(await AppDialog.confirm({
             title: "Delete the route “" + route.name + "”?",
-            message: "This cannot be undone.",
+            message: (others ? "Visitors use the other route to " + office + "." : "Visitors to " + office + " get a straight pointer to the pin instead of a route.")
+                + "\n\nThis cannot be undone.",
             confirmLabel: "Delete route",
             danger: true,
         }))) {
@@ -1188,42 +887,223 @@
             });
             const data = await response.json();
             if (!data || !data.success) {
-                message((data && data.message) || "Could not delete the route.", true);
+                core.toast((data && data.message) || "Could not delete the route.", "error");
                 return;
             }
-            routes.list = routes.list.filter(function (item) { return item.id !== route.id; });
-            if (routes.selectedId === route.id) {
-                routes.selectedId = null;
+            R.list = R.list.filter(function (item) { return item.id !== route.id; });
+            if (R.shownId === route.id) {
+                R.shownId = null;
             }
-            renderAll();
-            message("Deleted \"" + route.name + "\".", false);
+            core.render();
+            core.toast("Deleted “" + route.name + "”.");
+            document.dispatchEvent(new CustomEvent("campus:updated"));
         } catch (error) {
-            message("Could not reach the server.", true);
+            core.toast("Could not reach the server.", "error");
+        }
+    }
+
+    /* ---------- Step 2 on an office's page ---------- */
+
+    function routeDetail(route) {
+        const parts = [formatDistance(route.distance_meters), "about " + walkMinutes(route.distance_meters) + " min walk"];
+        parts.push(route.method === "drawn"
+            ? "drawn on the map"
+            : "walked" + (route.average_accuracy_meters !== null ? ", GPS ±" + Math.round(route.average_accuracy_meters) + " m" : ""));
+        const when = formatDate(route.updated_at || route.created_at);
+        const who = route.updated_by || route.created_by;
+        if (when || who) {
+            parts.push([when, who].filter(Boolean).join(" by "));
+        }
+        return parts.join(" · ");
+    }
+
+    function routeStep(code) {
+        const list = routesFor(code);
+        const drawingHere = Boolean(R.drawing && R.drawing.officeCode === code);
+        let chip;
+        if (drawingHere) {
+            chip = '<span class="ofc-chip is-blue">Drawing</span>';
+        } else if (!R.loaded) {
+            chip = '<span class="ofc-chip">Loading…</span>';
+        } else {
+            chip = list.length ? '<span class="ofc-chip is-green">' + plural(list.length, "route", "routes") + "</span>" : '<span class="ofc-chip">None</span>';
+        }
+        if (drawingHere) {
+            return {
+                active: true,
+                chip: chip,
+                body: '<p class="ce-step-note"><b>Click along the walkway on the map</b>, from the gate to the door. The bar on the map has Undo, Reverse and Done.</p>'
+                    + (core.satelliteAvailable() ? '<p class="ce-step-note">Use <b>Satellite</b> (top right of the map) and put each point on the walkway you can see. Visitors\' arrows are put on this line, so it should run where people really walk.</p>' : ""),
+            };
+        }
+        if (R.unavailable) {
+            return { active: false, chip: chip, body: '<p class="ce-error" role="alert">' + esc(R.unavailable) + "</p>" };
+        }
+        const rows = list.map(function (route) {
+            return '<li class="ce-route' + (route.id === R.shownId ? " is-shown" : "") + '"><i style="background:' + core.officeColor(route.office_code) + '"></i><div>'
+                + "<b>" + esc(route.name) + "</b>"
+                + "<small>" + esc(routeDetail(route)) + "</small>"
+                + '<div class="ce-inline">'
+                + (list.length > 1 ? '<button class="ce-textbtn" type="button" data-route-show="' + route.id + '" aria-label="Show ' + esc(route.name) + ' on the map">Show</button>' : "")
+                + (R.canEdit ? '<button class="ce-textbtn" type="button" data-route-edit="' + route.id + '" aria-label="Edit the points of ' + esc(route.name) + '">Edit points</button>'
+                    + '<button class="ce-textbtn is-danger" type="button" data-route-delete="' + route.id + '" aria-label="Delete ' + esc(route.name) + '">Delete</button>' : "")
+                + "</div></div></li>";
+        }).join("");
+        const buttons = R.loaded && R.canEdit ? '<div class="ce-actions">'
+            + '<button class="ofc-btn is-small' + (list.length ? " is-quiet" : "") + '" type="button" data-act="route-record">' + ICON.walkBtn + (list.length ? "Record another" : "Record by walking") + "</button>"
+            + '<button class="ofc-btn is-small is-quiet" type="button" data-act="route-draw">' + ICON.drawBtn + (list.length ? "Draw another" : "Draw on the map") + "</button></div>" : "";
+        return {
+            active: false,
+            chip: chip,
+            body: (rows ? '<ul class="ce-routes">' + rows + "</ul>" : "")
+                + (!S.pins[code] && list.length ? '<p class="ce-step-note">Without a pin, visitors are guided to where the route ends.</p>' : "")
+                + buttons,
+        };
+    }
+
+    /* ---------- Visitor arrow on routes (admin_route_line.php) ---------- */
+
+    function lineWarning(values) {
+        if (values.snap_meters < 10) {
+            return "Under 10 m, the arrow often leaves the line beside buildings, where GPS is often 10 to 30 m off, and visitors are told to go back to a path they are on.";
+        }
+        if (values.snap_meters > 25) {
+            return "Over 25 m, a visitor on another walkway nearby is still shown on this line, and a wrong turn shows later.";
+        }
+        if (values.weak_gps_meters > 35) {
+            return "Over 35 m with weak GPS, a wrong turn beside a building may show late.";
+        }
+        return "";
+    }
+
+    function lineChanged() {
+        return Boolean(R.lineDraft) && (R.lineDraft.snap_meters !== R.line.snap_meters || R.lineDraft.weak_gps_meters !== R.line.weak_gps_meters);
+    }
+
+    function settingsHtml() {
+        const head = '<header class="ce-ph">' + core.back("Overview", "overview")
+            + "<h2>Visitor arrow on routes</h2>"
+            + "<p>A visitor's arrow is drawn on their route line while GPS puts them within these distances. The same for every route; visitors see only the line.</p></header>";
+        if (!R.loaded) {
+            return head + '<p class="ce-empty" role="status">Loading…</p>';
+        }
+        if (R.unavailable) {
+            return head + '<p class="ce-error" role="alert">' + esc(R.unavailable) + "</p>";
+        }
+        const values = R.lineDraft || R.line;
+        const limits = R.limits;
+        const disabled = R.canEdit ? "" : " disabled";
+        return head
+            + '<div class="ce-values">'
+            + '<div class="ce-value"><div class="ce-value-head"><label for="ceSnap">Each side of the line</label><strong id="ceSnapOut">' + values.snap_meters + " m</strong></div>"
+            + '<input id="ceSnap" type="range" min="' + limits.snap_min + '" max="' + limits.snap_max + '" step="1" value="' + values.snap_meters + '"' + disabled + ">"
+            + "<small>" + limits.snap_min + " to " + limits.snap_max + " m. Recommended " + limits.snap_default + " m.</small></div>"
+            + '<div class="ce-value"><div class="ce-value-head"><label for="ceWeak">With weak GPS, up to</label><strong id="ceWeakOut">' + values.weak_gps_meters + " m</strong></div>"
+            + '<input id="ceWeak" type="range" min="' + limits.snap_min + '" max="' + limits.weak_gps_max + '" step="1" value="' + values.weak_gps_meters + '"' + disabled + ">"
+            + "<small>When the phone says GPS is weak, and while the visitor walks along the line. At most " + limits.weak_gps_max + " m. Recommended " + limits.weak_gps_default + " m.</small></div>"
+            + "</div>"
+            + '<p class="ce-warn" id="ceLineWarn"' + (lineWarning(values) ? "" : " hidden") + ">" + esc(lineWarning(values)) + "</p>"
+            + '<label class="ce-check"><input type="checkbox" id="ceBand"' + (R.showBand ? " checked" : "") + "><span>Show the band on the map</span></label>"
+            + (R.canEdit ? '<div class="ce-inline"><button class="ce-textbtn" type="button" data-act="line-reset">Use the recommended ' + limits.snap_default + " m and " + limits.weak_gps_default + " m</button></div>" : "")
+            + (R.lineError ? '<p class="ce-error" role="alert">' + esc(R.lineError) + "</p>" : "")
+            + '<div class="ce-actions" id="ceLineActions"' + (lineChanged() ? "" : " hidden") + '><button class="ofc-btn is-small is-quiet" type="button" data-act="line-cancel">Cancel</button>'
+            + '<button class="ofc-btn is-small is-primary" type="button" data-act="line-save"' + (R.lineSaving ? " disabled" : "") + ">" + (R.lineSaving ? "Saving…" : "Save distances") + "</button></div>"
+            + '<p class="ce-step-note">' + (R.canEdit ? "Visitors get a change within a minute, with no app update." : "Only administrators can change these.") + "</p>";
+    }
+
+    /** A slid number; the other distance moves along to stay in order. Updates in place, so the slider keeps the focus. */
+    function setLineValue(which, text) {
+        const value = Math.round(Number(text));
+        if (!Number.isFinite(value)) {
+            return;
+        }
+        const limits = R.limits;
+        const draft = R.lineDraft || Object.assign({}, R.line);
+        if (which === "snap") {
+            draft.snap_meters = Math.min(limits.snap_max, Math.max(limits.snap_min, value));
+            draft.weak_gps_meters = Math.max(draft.weak_gps_meters, draft.snap_meters);
+        } else {
+            draft.weak_gps_meters = Math.min(limits.weak_gps_max, Math.max(limits.snap_min, value));
+            draft.snap_meters = Math.min(draft.snap_meters, draft.weak_gps_meters);
+        }
+        R.lineDraft = draft;
+        R.lineError = "";
+        el("ceSnapOut").textContent = draft.snap_meters + " m";
+        el("ceWeakOut").textContent = draft.weak_gps_meters + " m";
+        el("ceSnap").value = String(draft.snap_meters);
+        el("ceWeak").value = String(draft.weak_gps_meters);
+        const warning = lineWarning(draft);
+        el("ceLineWarn").textContent = warning;
+        el("ceLineWarn").hidden = !warning;
+        el("ceLineActions").hidden = !lineChanged();
+        core.drawMap();
+    }
+
+    async function saveLine() {
+        if (!R.lineDraft || R.lineSaving) {
+            return;
+        }
+        R.lineSaving = true;
+        R.lineError = "";
+        core.renderPanel();
+        try {
+            const response = await fetch("admin_route_line.php", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(R.lineDraft),
+            });
+            const data = await response.json();
+            if (!data || !data.success) {
+                R.lineError = (data && data.message) || "The distances could not be saved.";
+            } else {
+                R.line = { snap_meters: Number(data.route_line.snap_meters), weak_gps_meters: Number(data.route_line.weak_gps_meters) };
+                R.lineDraft = null;
+                core.toast(data.message || "Saved.");
+            }
+        } catch (error) {
+            R.lineError = "Could not reach the server. Check the connection and try again.";
+        }
+        R.lineSaving = false;
+        core.render();
+    }
+
+    function rememberBand(on) {
+        try {
+            window.localStorage.setItem(BAND_CHOICE_KEY, on ? "1" : "0");
+        } catch (error) {
+            // Private browsing: the choice is just not remembered.
+        }
+    }
+
+    function rememberedBand() {
+        try {
+            return window.localStorage.getItem(BAND_CHOICE_KEY) !== "0";
+        } catch (error) {
+            return true;
         }
     }
 
     /* ---------- Surviving a reload ---------- */
 
     function schedulePersist() {
-        if (routes.persistTimer) {
+        if (R.persistTimer) {
             return;
         }
-        routes.persistTimer = window.setTimeout(function () {
-            routes.persistTimer = null;
+        R.persistTimer = window.setTimeout(function () {
+            R.persistTimer = null;
             persistDraft();
         }, 1500);
     }
 
     function persistDraft() {
         let saved = null;
-        if (routes.view === "recording" && routes.recorder) {
-            saved = { view: "recording", officeCode: routes.recordingOffice, recording: routes.recorder.snapshot() };
-        } else if (routes.view === "drawing" && routes.drawing) {
-            saved = { view: "drawing", drawing: routes.drawing };
-        } else if (routes.view === "review" && routes.draft) {
-            routes.draft.name = el("campusReviewName").value;
-            routes.draft.startLabel = el("campusReviewStart").value;
-            saved = { view: "review", draft: routes.draft };
+        if (R.recorder) {
+            saved = { view: "recording", officeCode: R.recOffice, recording: R.recorder.snapshot() };
+        } else if (R.drawing) {
+            saved = { view: "drawing", drawing: R.drawing };
+        } else if (R.draft) {
+            saved = { view: "review", draft: R.draft };
         }
         try {
             if (saved) {
@@ -1236,6 +1116,10 @@
     }
 
     function clearDraft() {
+        if (R.persistTimer) {
+            window.clearTimeout(R.persistTimer);
+            R.persistTimer = null;
+        }
         try {
             window.localStorage.removeItem(DRAFT_KEY);
         } catch (error) {
@@ -1246,7 +1130,8 @@
     function readDraft() {
         try {
             const saved = JSON.parse(window.localStorage.getItem(DRAFT_KEY) || "null");
-            if (saved && saved.savedAt && Date.now() - saved.savedAt < DRAFT_MAX_AGE_MS) {
+            if (saved && saved.savedAt && Date.now() - saved.savedAt < DRAFT_MAX_AGE_MS
+                && (saved.view === "recording" || (saved.view === "drawing" && saved.drawing) || (saved.view === "review" && saved.draft))) {
                 return saved;
             }
         } catch (error) {
@@ -1256,199 +1141,304 @@
         return null;
     }
 
-    function offerSavedDraft() {
-        const saved = readDraft();
-        const box = el("campusRouteResume");
-        if (!saved) {
-            box.hidden = true;
-            return;
+    function resumeHtml() {
+        const saved = R.resume;
+        if (!saved || busy() || R.draft) {
+            return "";
         }
-        let office = "";
+        let code = "";
         let detail = "";
         if (saved.view === "recording") {
-            office = saved.officeCode;
+            code = saved.officeCode;
             const points = (saved.recording && saved.recording.points) || [];
-            detail = "a recording with " + points.length + " points (" + formatDistance(CampusGps.pathLength(points)) + ")";
+            detail = "A recording with " + plural(points.length, "point", "points") + " (" + formatDistance(CampusGps.pathLength(points)) + ")";
         } else if (saved.view === "drawing") {
-            office = saved.drawing.officeCode;
-            detail = "a drawing with " + saved.drawing.points.length + " points";
-        } else if (saved.view === "review" && saved.draft) {
-            office = saved.draft.officeCode;
-            detail = "a route waiting to be saved";
+            code = saved.drawing.officeCode;
+            detail = "A drawing with " + plural(saved.drawing.points.length, "point", "points");
+        } else {
+            code = saved.draft.officeCode;
+            detail = "A route waiting to be saved";
         }
-        el("campusRouteResumeText").textContent = "Unfinished: " + detail + " to " + officeName(office) + ".";
-        box.hidden = false;
-        el("campusRouteResumeBtn").onclick = function () {
-            box.hidden = true;
-            if (saved.view === "recording") {
-                startRecording(saved);
-            } else if (saved.view === "drawing") {
-                startDrawing(saved.drawing);
-            } else if (saved.view === "review") {
-                openReview(saved.draft);
+        return '<div class="ce-resume" role="status"><b>Unfinished route</b>'
+            + "<span>" + esc(detail) + " to " + esc(core.officeName(code)) + ".</span>"
+            + '<div class="ce-actions"><button class="ofc-btn is-small is-primary" type="button" data-act="resume-continue">Continue</button>'
+            + '<button class="ofc-btn is-small is-quiet" type="button" data-act="resume-discard">Discard</button></div></div>';
+    }
+
+    function resume() {
+        const saved = R.resume;
+        R.resume = null;
+        if (!saved) {
+            return;
+        }
+        if (saved.view === "recording") {
+            startRecording(saved.officeCode, saved);
+        } else if (saved.view === "drawing") {
+            startDrawing(saved.drawing);
+            if (R.drawing) {
+                // Ask before dropping what was drawn before the reload.
+                R.drawing.original = saved.drawing.original || "[]";
             }
-        };
-        el("campusRouteResumeDiscardBtn").onclick = function () {
-            clearDraft();
-            box.hidden = true;
-        };
-    }
-
-    /* ---------- Wiring ---------- */
-
-    function onModeChange(event) {
-        const inRoutes = event.detail && event.detail.mode === "routes";
-        el("campusSetupMap").classList.toggle("is-routes-mode", inRoutes);
-        if (inRoutes) {
-            renderAll();
-            offerSavedDraft();
         } else {
-            renderSaved();
+            openReview(saved.draft);
         }
     }
 
-    function setup(map) {
-        routes.map = map;
-        routes.showBand = rememberedBand();
-        routes.layers = {
-            // Added first, so the band lies under the routes.
-            band: L.layerGroup().addTo(map),
-            saved: L.layerGroup().addTo(map),
-            work: L.layerGroup().addTo(map),
-        };
-        // The band is drawn in meters on the ground, so its width follows the zoom.
-        map.on("zoomend", renderBand);
-        map.on("click", onMapClick);
-        // While recording, the map follows the walker unless the admin moves it by hand.
-        map.on("dragstart", function () {
-            routes.followPausedUntil = Date.now() + 15000;
-        });
-        loadRoutes();
+    /* ---------- Plugging into the editor ---------- */
+
+    function busy() {
+        if (R.recorder) {
+            return "Finish or cancel the recording first.";
+        }
+        if (R.drawing) {
+            return "Finish or cancel the route you are drawing first (the bar on the map).";
+        }
+        return "";
     }
 
-    el("campusRouteRecordBtn").addEventListener("click", function () { startRecording(null); });
-    el("campusRouteDrawBtn").addEventListener("click", function () { startDrawing({}); });
-    el("campusRouteOffice").addEventListener("change", function () {
-        routes.selectedId = null;
-        renderList();
-        renderSaved();
+    function findRoute(id) {
+        return R.list.find(function (route) { return route.id === Number(id); }) || null;
+    }
+
+    CampusSetup.register({
+        screens: {
+            settings: settingsHtml,
+            review: reviewHtml,
+            record: recordHtml,
+        },
+        actions: {
+            "route-record": function () {
+                if (S.code) {
+                    startRecording(S.code, null);
+                }
+            },
+            "route-draw": function () {
+                if (S.code) {
+                    startDrawing({ officeCode: S.code });
+                }
+            },
+            "draw-undo": function () {
+                if (R.drawing && R.drawing.points.length) {
+                    R.drawing.points.pop();
+                    drawingChanged();
+                }
+            },
+            "draw-reverse": function () {
+                if (R.drawing && R.drawing.points.length > 1) {
+                    R.drawing.points.reverse();
+                    // The old start no longer applies; the check suggests one for the new first point.
+                    R.drawing.startLabel = null;
+                    drawingChanged();
+                    core.toast("Reversed: the route now starts at the green point and ends at the blue one.");
+                }
+            },
+            "draw-cancel": cancelDrawing,
+            "draw-done": finishDrawing,
+            "route-save": saveReview,
+            "route-adjust": adjustReview,
+            "route-discard": discardReview,
+            "rec-pause": function () {
+                if (!R.recorder) {
+                    return;
+                }
+                if (R.recorder.status().state === "paused") {
+                    R.recorder.resume();
+                } else {
+                    R.recorder.pause();
+                }
+            },
+            "rec-undo": function () {
+                if (R.recorder) {
+                    const removed = R.recorder.undo(10);
+                    core.toast(removed > 0 ? "Went back " + Math.round(removed) + " m. Walk back to the path and go on from there." : "Nothing to undo yet.");
+                }
+            },
+            "rec-finish": finishRecording,
+            "rec-cancel": async function () {
+                if (!R.recorder) {
+                    return;
+                }
+                if (R.recorder.status().points.length > 1 && !(await AppDialog.confirm({
+                    title: "Cancel the recording?",
+                    message: "The way you walked so far is not kept.",
+                    confirmLabel: "Cancel recording",
+                    cancelLabel: "Keep recording",
+                    danger: true,
+                }))) {
+                    return;
+                }
+                endRecording();
+            },
+            "line-reset": function () {
+                R.lineDraft = { snap_meters: Number(R.limits.snap_default), weak_gps_meters: Number(R.limits.weak_gps_default) };
+                R.lineError = "";
+                core.render();
+            },
+            "line-cancel": function () {
+                R.lineDraft = null;
+                R.lineError = "";
+                core.render();
+            },
+            "line-save": saveLine,
+            "resume-continue": resume,
+            "resume-discard": function () {
+                R.resume = null;
+                clearDraft();
+                core.render();
+            },
+        },
+        click: function (target) {
+            const data = target.dataset;
+            if (data.routeEdit) {
+                const route = findRoute(data.routeEdit);
+                if (route) {
+                    editRoute(route);
+                }
+            } else if (data.routeDelete) {
+                const route = findRoute(data.routeDelete);
+                if (route) {
+                    deleteRoute(route);
+                }
+            } else if (data.routeShow) {
+                const route = findRoute(data.routeShow);
+                if (route) {
+                    R.shownId = route.id;
+                    core.render();
+                    map().fitBounds(L.latLngBounds(route.points), { padding: [40, 40], maxZoom: 20 });
+                }
+            }
+        },
+        input: function (target) {
+            if (target.id === "ceSnap" || target.id === "ceWeak") {
+                setLineValue(target.id === "ceSnap" ? "snap" : "weak", target.value);
+            } else if (target.id === "ceRouteName" && R.draft) {
+                R.draft.name = target.value;
+                R.draft.autoName = false;
+                schedulePersist();
+            } else if (target.id === "ceRouteStart" && R.draft) {
+                R.draft.startLabel = target.value;
+                R.draft.autoStart = false;
+                if (R.draft.autoName) {
+                    R.draft.name = defaultRouteName(R.draft, target.value.trim());
+                    el("ceRouteName").value = R.draft.name;
+                }
+                schedulePersist();
+            }
+        },
+        change: function (target) {
+            if (target.id === "ceBand") {
+                R.showBand = target.checked;
+                rememberBand(R.showBand);
+                core.drawMap();
+            } else if (target.id === "ceClean" && R.draft) {
+                R.draft.clean = target.checked;
+                core.renderPanel();
+                drawWork(core.layers.work);
+                schedulePersist();
+            } else if (target.id === "ceMovePin" && R.draft) {
+                R.draft.movePin = target.checked;
+                schedulePersist();
+            }
+        },
+        draw: draw,
+        mapClick: function (point) {
+            if (S.mode && S.mode.kind === "draw" && R.drawing) {
+                R.drawing.points.push(point);
+                drawingChanged();
+            }
+        },
+        banner: function (mode) {
+            if (mode.kind === "draw" && R.drawing) {
+                const points = R.drawing.points;
+                return core.bannerText("Click along the walkway to " + core.officeName(R.drawing.officeCode),
+                    "Start at a gate. Drag a point to move it, click a point to remove it, click the line to add one.")
+                    + core.bannerTools('<span class="ce-banner-count">' + plural(points.length, "point", "points") + " · " + formatDistance(CampusGps.pathLength(points)) + "</span>"
+                        + '<button class="ofc-btn is-small is-quiet" type="button" data-act="draw-undo"' + (points.length ? "" : " disabled") + ">Undo</button>"
+                        + '<button class="ofc-btn is-small is-quiet" type="button" data-act="draw-reverse"' + (points.length > 1 ? "" : " disabled") + ">Reverse</button>"
+                        + '<button class="ofc-btn is-small is-quiet" type="button" data-act="draw-cancel">Cancel</button>'
+                        + '<button class="ofc-btn is-small is-primary" type="button" data-act="draw-done"' + (points.length > 1 ? "" : " disabled") + ">Done</button>");
+            }
+            if (mode.kind === "record" && R.recorder) {
+                const status = R.rec;
+                const paused = Boolean(status && status.state === "paused");
+                return core.bannerText((paused ? "Paused · " : "Recording · ") + core.officeName(R.recOffice),
+                    status ? formatElapsed(status.elapsed) + " · " + formatDistance(status.distance)
+                        + (status.current ? " · GPS ±" + Math.round(status.current.accuracy) + " m" : " · waiting for GPS") : "Waiting for GPS…");
+            }
+            return "";
+        },
+        escape: function (mode) {
+            if (mode.kind === "draw") {
+                cancelDrawing();
+                return true;
+            }
+            return false;
+        },
+        busy: busy,
+        canLeave: async function () {
+            if (R.recorder) {
+                core.toast("Finish or cancel the recording first.", "error");
+                return false;
+            }
+            if (R.drawing) {
+                if (drawingEdited() && R.drawing.points.length > 1 && !(await AppDialog.confirm({
+                    title: R.drawing.editingId ? "Stop changing the route?" : "Stop drawing?",
+                    message: R.drawing.editingId ? "The route stays as it was." : "The points you placed are not kept.",
+                    confirmLabel: R.drawing.editingId ? "Stop changing" : "Stop drawing",
+                    cancelLabel: "Keep drawing",
+                    danger: true,
+                }))) {
+                    return false;
+                }
+                endDrawing();
+            }
+            if (R.draft) {
+                if (!(await confirmDiscardReview())) {
+                    return false;
+                }
+                R.draft = null;
+                clearDraft();
+            }
+            if (S.screen === "settings" && lineChanged()) {
+                R.lineDraft = null;
+            }
+            R.shownId = null;
+            return true;
+        },
+        routeStep: routeStep,
+        routeCount: function (code) {
+            return routesFor(code).length;
+        },
+        routePoints: function (code) {
+            return routesFor(code).reduce(function (all, route) { return all.concat(route.points || []); }, []);
+        },
+        routesStartingAt: function (gate, radius) {
+            return R.list.filter(function (route) {
+                const first = route.points && route.points[0];
+                return (first && CampusGps.distanceMeters(first, [gate.latitude, gate.longitude]) <= radius)
+                    || String(route.start_label || "").toLowerCase() === gate.name.toLowerCase();
+            }).length;
+        },
+        settingsSummary: function () {
+            return R.loaded && !R.unavailable ? "Kept on the line within " + R.line.snap_meters + " m, " + R.line.weak_gps_meters + " m with weak GPS" : null;
+        },
+        overviewTop: resumeHtml,
+        panel: renderRecordStats,
+        mapDragStart: function () {
+            R.followPausedUntil = Date.now() + 15000;
+        },
+        start: function () {
+            R.showBand = rememberedBand();
+            R.resume = readDraft();
+            loadRoutes();
+        },
     });
-    el("campusRecPauseBtn").addEventListener("click", function () {
-        if (!routes.recorder) {
-            return;
-        }
-        if (routes.recorder.status().state === "paused") {
-            routes.recorder.resume();
-        } else {
-            routes.recorder.pause();
-        }
-    });
-    el("campusRecUndoBtn").addEventListener("click", function () {
-        if (routes.recorder) {
-            const removed = routes.recorder.undo(10);
-            message(removed > 0 ? "Removed the last " + Math.round(removed) + " m. Walk back to the path and continue." : "Nothing to undo yet.", false);
-        }
-    });
-    el("campusRecFinishBtn").addEventListener("click", finishRecording);
-    el("campusRecCancelBtn").addEventListener("click", function () { cancelRecording(false); });
-    el("campusDrawUndoBtn").addEventListener("click", function () {
-        if (routes.drawing && routes.drawing.points.length) {
-            routes.drawing.points.pop();
-            renderDrawing();
-        }
-    });
-    el("campusDrawReverseBtn").addEventListener("click", function () {
-        if (routes.drawing && routes.drawing.points.length > 1) {
-            routes.drawing.points.reverse();
-            // The old start no longer applies; the review suggests one for the new first point.
-            routes.drawing.startLabel = null;
-            renderDrawing();
-            message("Reversed: the route now starts at the green point and ends at the blue one.", false);
-        }
-    });
-    el("campusDrawFinishBtn").addEventListener("click", finishDrawing);
-    el("campusDrawCancelBtn").addEventListener("click", cancelDrawing);
-    el("campusReviewClean").addEventListener("change", function () {
-        if (routes.draft) {
-            routes.draft.clean = el("campusReviewClean").checked;
-            renderReview();
-        }
-    });
-    el("campusReviewPin").addEventListener("change", function () {
-        if (routes.draft) {
-            routes.draft.movePin = el("campusReviewPin").checked;
-        }
-    });
-    el("campusReviewName").addEventListener("input", function () {
-        if (routes.draft) {
-            routes.draft.autoName = false;
-        }
-        schedulePersist();
-    });
-    el("campusReviewStart").addEventListener("input", function () {
-        if (routes.draft) {
-            routes.draft.autoStart = false;
-        }
-        if (routes.draft && routes.draft.autoName) {
-            routes.draft.name = defaultRouteName(routes.draft, el("campusReviewStart").value.trim());
-            el("campusReviewName").value = routes.draft.name;
-        }
-        schedulePersist();
-    });
-    el("campusReviewAdjustBtn").addEventListener("click", adjustReview);
-    el("campusReviewSaveBtn").addEventListener("click", saveReview);
-    el("campusReviewDiscardBtn").addEventListener("click", discardReview);
-    el("campusLineShow").addEventListener("change", function () {
-        routes.showBand = el("campusLineShow").checked;
-        rememberBand(routes.showBand);
-        renderBand();
-    });
-    el("campusLineChangeBtn").addEventListener("click", function () { openLineEditor(true); });
-    el("campusLineCancelBtn").addEventListener("click", function () { openLineEditor(false); });
-    el("campusLineSaveBtn").addEventListener("click", saveLine);
-    el("campusLineResetBtn").addEventListener("click", function () {
-        if (routes.lineDraft) {
-            routes.lineDraft = { snap_meters: Number(routes.lineLimits.snap_default), weak_gps_meters: Number(routes.lineLimits.weak_gps_default) };
-            renderLine();
-            renderBand();
-        }
-    });
-    ["Number", "Range"].forEach(function (kind) {
-        el("campusLineSnap" + kind).addEventListener("input", function (event) { setLineValue("snap", event.target.value); });
-        el("campusLineWeak" + kind).addEventListener("input", function (event) { setLineValue("weak", event.target.value); });
-    });
-    // A typed number that was out of range shows its corrected value once the field is left.
-    ["campusLineSnapNumber", "campusLineWeakNumber"].forEach(function (id) {
-        el(id).addEventListener("change", renderLine);
-    });
-    document.addEventListener("campus-setup:base", function () {
-        renderBand();
-        renderSatelliteTip();
-    });
-    document.addEventListener("campus-setup:mode", onModeChange);
-    document.addEventListener("campus-setup:changed", function () {
-        if (!routes.loaded) {
-            return;
-        }
-        if (routes.view === "idle") {
-            fillOfficeSelect();
-            renderCoverage();
-        } else if (routes.view === "review" && routes.draft) {
-            renderReview();
-        }
-    });
+
     window.addEventListener("beforeunload", function (event) {
-        if (routes.view !== "idle") {
+        if (R.recorder || R.drawing || R.draft) {
             persistDraft();
             event.preventDefault();
             event.returnValue = "";
         }
     });
-    /** What the rest of the Campus Map editor may ask about routes (campus_setup.js). */
-    window.CampusRoutes = {
-        countFor: function (officeCode) {
-            return routes.list.filter(function (route) { return route.office_code === officeCode; }).length;
-        },
-    };
-    CampusSetup.whenReady(setup);
 })();

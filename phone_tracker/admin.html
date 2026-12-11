@@ -7,7 +7,7 @@
     <title>ISATU Admin Dashboard</title>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
     <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.css">
-    <link rel="stylesheet" href="style.css?v=20261211-1">
+    <link rel="stylesheet" href="style.css?v=20261211-4">
 </head>
 <!-- The Admin dashboard (2026-11-22): the same menu and look as the Office Personnel and Security
      pages (style.css "ofc-" parts), with the admin's own parts ("adm-"). admin.js runs it. -->
@@ -263,276 +263,41 @@
             </section>
 
             <!-- ================= CAMPUS MAP ================= -->
+            <!-- The campus map editor (campus_setup.js, with campus_routes_editor.js and campus_inside_editor.js):
+                 the map fills the window beside one panel, which goes from the campus overview to one
+                 office's three steps. It stays outside .ofc-main, so the shared rules don't reach the map. -->
             <section class="admin-view adm-campus" data-adm-panel="campus" aria-labelledby="admCampusTitle" hidden>
-                <!-- The checklist uses the shared parts; the map editor below keeps its own styles (outside .ofc-main). -->
-                <div class="ofc-page ofc-main adm-pane">
-                <div class="ofc-head-row">
-                    <div><p class="admin-eyebrow">Setup</p><h1 class="ofc-title" id="admCampusTitle">Campus map</h1></div>
-                    <span class="ofc-chip" id="admCampusChip"></span>
-                </div>
-                <section class="ofc-card" aria-labelledby="admChecksTitle">
-                    <div class="ofc-sec-head"><h2 id="admChecksTitle">Setup checklist</h2></div>
-                    <ul class="adm-checks" id="admCampusChecks"></ul>
-                    <div class="adm-table-wrap"><table class="adm-otable" id="admCampusTable"></table></div>
-                </section>
-                <p class="ofc-banner is-blue adm-phone-only"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg><span>On a phone you can look and check. Drawing the boundary and routes works best on a laptop.</span></p>
-                </div>
-                <div class="campus-view adm-legacy" id="campusView">
-                <div class="campus-setup-layout">
-                    <div class="campus-setup-map-wrap">
-                        <div class="campus-setup-map" id="campusSetupMap" aria-label="Campus map editor"></div>
+                <div class="ce-page">
+                    <div class="ce-head">
+                        <div><p class="admin-eyebrow">Setup</p><h1 class="ofc-title" id="admCampusTitle">Campus map</h1></div>
+                        <span class="ofc-chip" id="admCampusChip"></span>
                     </div>
+                    <p class="ce-phone-note"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg><span>On a phone: pin offices and gates where you stand, and record routes by walking. Drawing works best on a laptop.</span></p>
 
-                    <article class="analytics-card inside-editor" id="insideEditor" aria-labelledby="insideTitle" hidden>
-                        <p class="admin-message is-error" id="insideUnavailable" role="alert" hidden></p>
-                        <div id="insideForm">
-                            <div class="inside-head">
-                                <h2 id="insideTitle"></h2>
-                                <span class="inside-state" id="insideState"></span>
+                    <div class="ce-layout" id="ceLayout">
+                        <div class="ce-stage" id="ceStage">
+                            <div class="ce-map" id="ceMap" role="region" aria-label="Campus map"></div>
+                            <div class="ce-banner" id="ceBanner" role="status" aria-live="polite" hidden></div>
+                            <div class="ce-legend" aria-hidden="true">
+                                <span><i class="is-office"></i>Office</span><span><i class="is-gate"></i>Gate</span><span><i class="is-route"></i>Route</span>
                             </div>
-
-                            <h3>Where it is</h3>
-                            <div class="inside-where">
-                                <label><span>Building</span>
-                                    <input type="text" id="insideBuilding" list="insideBuildingNames" maxlength="60" placeholder="e.g. CCI Building" autocomplete="off">
-                                    <datalist id="insideBuildingNames"></datalist>
-                                </label>
-                                <label><span>Floor</span>
-                                    <select id="insideFloor"></select>
-                                </label>
-                                <label><span>Room <small>(optional)</small></span>
-                                    <input type="text" id="insideRoom" maxlength="30" placeholder="e.g. Room 201" autocomplete="off">
-                                </label>
-                            </div>
-                            <p class="inside-help inside-directory-note" id="insideDirectoryNote" hidden></p>
-
-                            <h3>Description for visitors</h3>
-                            <p class="inside-help">Shown and read aloud when they reach the building. Say anything they should know before going in.</p>
-                            <textarea id="insideDescription" rows="2" maxlength="160" aria-label="Description for visitors" placeholder="e.g. Take the stairs near the main door. Show your pass when you reach our office."></textarea>
-                            <p class="inside-count" id="insideDescriptionCount"></p>
-
-                            <div class="inside-steps-head">
-                                <h3>Steps inside the building <small>(optional)</small></h3>
-                                <label class="inside-copy">Copy from
-                                    <select id="insideCopyFrom"></select>
-                                </label>
-                            </div>
-                            <p class="inside-help">Start at the building door and end at the office door. Write what a first-time visitor would need, one short sentence per step. Hold the phone sideways for photos.</p>
-                            <ol class="inside-steps" id="insideStepList"></ol>
-                            <p class="inside-empty" id="insideStepsEmpty">No steps yet. Visitors will see only the description, then the question "Are you at the office now?"</p>
-
-                            <div class="inside-add" aria-label="Add a step">
-                                <span>Add a step</span>
-                                <div id="insideAddButtons"></div>
-                            </div>
-
-                            <p class="admin-message" id="insideMessage" role="status" hidden></p>
-                            <div class="inside-foot">
-                                <span class="inside-saved" id="insideSavedNote" role="status"></span>
-                                <button class="admin-primary-button" id="insideSaveBtn" type="button">Save directions</button>
-                            </div>
-                        </div>
-                    </article>
-
-                    <aside class="analytics-card campus-setup-panel" aria-label="Campus map tools">
-                        <div class="analytics-period-tabs campus-mode-tabs" role="group" aria-label="What to edit">
-                            <button class="is-active" type="button" data-campus-mode="boundary">Boundary</button>
-                            <button type="button" data-campus-mode="gates">Gates</button>
-                            <button type="button" data-campus-mode="offices">Offices</button>
-                            <button type="button" data-campus-mode="routes">Routes</button>
-                            <button type="button" data-campus-mode="inside">Inside</button>
+                            <!-- An office's directions inside the building take the map's place while they are edited. -->
+                            <section class="ce-inside" id="ceInside" aria-label="Directions inside the building" hidden></section>
                         </div>
 
-                        <div data-campus-panel="boundary">
-                            <p class="campus-setup-help">Click the map to add the campus corners in order, going around the campus. Drag a corner to adjust it.</p>
-                            <p class="campus-setup-count" id="campusCornerCount">0 corners</p>
-                            <div class="campus-setup-actions">
-                                <button class="admin-cancel-button" id="campusUndoCornerBtn" type="button">Undo last corner</button>
-                                <button class="admin-cancel-button" id="campusClearBoundaryBtn" type="button">Clear boundary</button>
-                            </div>
-                        </div>
-
-                        <div data-campus-panel="gates" hidden>
-                            <label class="campus-setup-field" for="campusGateName">
-                                <span>Gate name</span>
-                                <input id="campusGateName" type="text" maxlength="100" placeholder="e.g. Main Gate" autocomplete="off">
-                            </label>
-                            <button class="campus-locate-button" id="campusGateLocateBtn" type="button" data-campus-locate>Add gate at my location</button>
-                            <p class="campus-setup-help">Most accurate: stand at the gate with your phone and press the button above. Or type a name and click the map where the gate is. Drag a gate to adjust it.</p>
-                            <div class="campus-setup-list" id="campusGateList"></div>
-                        </div>
-
-                        <div data-campus-panel="offices" hidden>
-                            <label class="campus-setup-field" for="campusOfficeSelect">
-                                <span>Office</span>
-                                <select id="campusOfficeSelect"></select>
-                            </label>
-                            <button class="campus-locate-button" id="campusOfficeLocateBtn" type="button" data-campus-locate>Pin at my location</button>
-                            <p class="campus-setup-help">Most accurate: stand at the office's entrance with your phone and press the button above; visitors are guided to this spot. Or pick an office and click its building on the map. Clicking again moves the pin.</p>
-                            <div class="campus-setup-list" id="campusOfficeList"></div>
-                        </div>
-
-                        <div data-campus-panel="routes" hidden>
-                            <p class="admin-message is-error" id="campusRouteUnavailable" role="alert" hidden></p>
-                            <div class="campus-route-resume" id="campusRouteResume" hidden>
-                                <span id="campusRouteResumeText"></span>
-                                <div class="campus-setup-actions">
-                                    <button class="admin-primary-button" id="campusRouteResumeBtn" type="button">Continue</button>
-                                    <button class="admin-cancel-button" id="campusRouteResumeDiscardBtn" type="button">Discard</button>
+                        <aside class="ce-panel" id="cePanel" aria-label="Campus map tools">
+                            <div class="ce-scroll" id="ceScroll"></div>
+                            <!-- Boundary, gates and pins are saved together; this bar lists what changed. -->
+                            <div class="ce-savebar" id="ceSavebar" role="region" aria-label="Unsaved map changes" hidden>
+                                <div class="ce-savebar-text">
+                                    <b id="ceSaveCount">0 unsaved changes</b>
+                                    <small id="ceSaveList"></small>
                                 </div>
+                                <button class="ofc-btn is-small is-quiet" id="ceDiscardBtn" type="button">Discard</button>
+                                <button class="ofc-btn is-small is-primary" id="ceSaveBtn" type="button">Save map</button>
                             </div>
-
-                            <div id="campusRouteIdle">
-                                <div class="campus-route-coverage" id="campusRouteCoverage"></div>
-                                <label class="campus-setup-field" for="campusRouteOffice">
-                                    <span>Destination department</span>
-                                    <select id="campusRouteOffice"></select>
-                                </label>
-                                <div class="campus-route-start-buttons">
-                                    <button class="admin-primary-button" id="campusRouteRecordBtn" type="button">Record by walking</button>
-                                    <button class="admin-cancel-button" id="campusRouteDrawBtn" type="button">Draw on the map</button>
-                                </div>
-                                <p class="campus-setup-help">To record: stand at the gate or guard house with your phone, press Record by walking, and walk the way a visitor should go, through doors and around buildings. Press I've arrived at the department's entrance. Drawing on the map is for corrections, or when walking is not possible.</p>
-                                <div class="campus-route-list" id="campusRouteList"></div>
-
-                                <!-- How far from its line a visitor's arrow stays on it (admin_route_line.php). -->
-                                <section class="campus-line-card" id="campusLineCard" aria-labelledby="campusLineTitle" hidden>
-                                    <h3 id="campusLineTitle">Keeping visitors on the line</h3>
-                                    <div id="campusLineView">
-                                        <p>A visitor's arrow is drawn on their route line while GPS puts them within:</p>
-                                        <dl class="campus-line-values">
-                                            <div><dt id="campusLineSnap">15 m</dt><dd>each side of the line</dd></div>
-                                            <div><dt id="campusLineWeak">25 m</dt><dd>when their phone says GPS is weak, or while they walk along the line</dd></div>
-                                        </dl>
-                                        <label class="campus-route-toggle" for="campusLineShow">
-                                            <input id="campusLineShow" type="checkbox">
-                                            <span>Show the band on the map</span>
-                                        </label>
-                                        <p class="campus-line-saved" id="campusLineSaved" role="status" hidden></p>
-                                        <button class="admin-cancel-button campus-route-wide" id="campusLineChangeBtn" type="button">Change distances</button>
-                                        <p class="campus-setup-help campus-line-note">The same for every route. Visitors get a change within a minute, with no app update. Visitors see only the line, never the band.</p>
-                                    </div>
-                                    <div id="campusLineEdit" hidden>
-                                        <div class="campus-line-field">
-                                            <label class="campus-line-field-head" for="campusLineSnapNumber"><span>Snap distance</span><span class="campus-line-number"><input id="campusLineSnapNumber" type="number" min="5" max="30" step="1" inputmode="numeric"> m</span></label>
-                                            <input id="campusLineSnapRange" type="range" min="5" max="30" step="1" aria-label="Snap distance">
-                                            <small id="campusLineSnapHint">Each side of the line, 5 to 30 m.</small>
-                                        </div>
-                                        <div class="campus-line-field">
-                                            <label class="campus-line-field-head" for="campusLineWeakNumber"><span>With weak GPS, up to</span><span class="campus-line-number"><input id="campusLineWeakNumber" type="number" min="5" max="40" step="1" inputmode="numeric"> m</span></label>
-                                            <input id="campusLineWeakRange" type="range" min="5" max="40" step="1" aria-label="With weak GPS, up to">
-                                            <small id="campusLineWeakHint">When the phone says its GPS is weak, and while the visitor walks along the line. At most 40 m.</small>
-                                        </div>
-                                        <p class="campus-line-warning" id="campusLineWarning" hidden></p>
-                                        <p class="campus-setup-help">The band on the map shows your numbers as you change them.</p>
-                                        <button class="campus-line-reset" id="campusLineResetBtn" type="button">Use the recommended 15 m and 25 m</button>
-                                        <div class="campus-setup-actions">
-                                            <button class="admin-cancel-button" id="campusLineCancelBtn" type="button">Cancel</button>
-                                            <button class="admin-primary-button" id="campusLineSaveBtn" type="button">Save distances</button>
-                                        </div>
-                                    </div>
-                                </section>
-                            </div>
-
-                            <div id="campusRouteRecording" hidden>
-                                <p class="campus-route-title" id="campusRecTitle">Recording a route</p>
-                                <div class="campus-route-stats">
-                                    <div><span>Time</span><strong id="campusRecTime">0:00</strong></div>
-                                    <div><span>Distance</span><strong id="campusRecDistance">0 m</strong></div>
-                                    <div><span>GPS</span><strong id="campusRecAccuracy">—</strong></div>
-                                </div>
-                                <p class="campus-route-status" id="campusRecStatus" role="status">Waiting for GPS…</p>
-                                <p class="campus-route-points" id="campusRecPoints">0 points</p>
-                                <div class="campus-setup-actions">
-                                    <button class="admin-cancel-button" id="campusRecPauseBtn" type="button">Pause</button>
-                                    <button class="admin-cancel-button" id="campusRecUndoBtn" type="button">Undo last 10 m</button>
-                                </div>
-                                <button class="admin-primary-button campus-route-big" id="campusRecFinishBtn" type="button">I've arrived</button>
-                                <button class="admin-cancel-button campus-route-wide" id="campusRecCancelBtn" type="button">Cancel recording</button>
-                                <p class="campus-setup-help">Keep this page open and the screen on while you walk; phones stop sharing a web page's location when the screen sleeps. Pause while you wait at a door, Undo if you took a wrong turn.</p>
-                            </div>
-
-                            <div id="campusRouteDrawing" hidden>
-                                <p class="campus-route-title" id="campusDrawTitle">Drawing a route</p>
-                                <p class="campus-setup-help">Click along the walkway from the start (usually a gate) to the department. Drag a point to move it, click a point to remove it, or click the line to add a point there.</p>
-                                <p class="campus-satellite-tip" id="campusSatelliteTip" hidden>Use <b>Satellite</b> and put each point on the walkway you can see. Visitors' arrows are put on this line, so it should run where people really walk.</p>
-                                <p class="campus-setup-count" id="campusDrawCount">0 points · 0 m</p>
-                                <div class="campus-setup-actions">
-                                    <button class="admin-cancel-button" id="campusDrawUndoBtn" type="button">Undo last point</button>
-                                    <button class="admin-cancel-button" id="campusDrawReverseBtn" type="button">Reverse direction</button>
-                                </div>
-                                <button class="admin-primary-button campus-route-wide" id="campusDrawFinishBtn" type="button" disabled>Done</button>
-                                <button class="admin-cancel-button campus-route-wide" id="campusDrawCancelBtn" type="button">Cancel</button>
-                            </div>
-
-                            <div id="campusRouteReview" hidden>
-                                <p class="campus-route-title" id="campusReviewTitle">New route</p>
-                                <div class="campus-route-stats">
-                                    <div><span>Distance</span><strong id="campusReviewDistance">0 m</strong></div>
-                                    <div><span>Walk</span><strong id="campusReviewWalk">—</strong></div>
-                                    <div><span>Points</span><strong id="campusReviewPoints">0</strong></div>
-                                </div>
-                                <ul class="campus-route-warnings" id="campusReviewWarnings" hidden></ul>
-                                <label class="campus-route-toggle" id="campusReviewCleanWrap" hidden>
-                                    <input id="campusReviewClean" type="checkbox" checked>
-                                    <span>Smooth out GPS wobble (the dashed line is the raw GPS track)</span>
-                                </label>
-                                <label class="campus-setup-field" for="campusReviewName">
-                                    <span>Route name</span>
-                                    <input id="campusReviewName" type="text" maxlength="120" autocomplete="off">
-                                </label>
-                                <label class="campus-setup-field" for="campusReviewStart">
-                                    <span>Starts at</span>
-                                    <input id="campusReviewStart" type="text" maxlength="100" list="campusGateNames" placeholder="e.g. Main Gate" autocomplete="off">
-                                    <datalist id="campusGateNames"></datalist>
-                                </label>
-                                <label class="campus-route-toggle" id="campusReviewPinWrap" hidden>
-                                    <input id="campusReviewPin" type="checkbox">
-                                    <span id="campusReviewPinText">Move the department pin to where you stopped</span>
-                                </label>
-                                <button class="admin-cancel-button campus-route-wide" id="campusReviewAdjustBtn" type="button">Adjust points</button>
-                                <button class="admin-primary-button campus-route-big" id="campusReviewSaveBtn" type="button">Save route</button>
-                                <button class="admin-cancel-button campus-route-wide" id="campusReviewDiscardBtn" type="button">Discard</button>
-                            </div>
-                        </div>
-
-                        <div data-campus-panel="inside" hidden>
-                            <div class="campus-route-coverage">
-                                <strong id="insideCoverageTitle"></strong>
-                                <div class="campus-route-chips" id="insideCoverageChips"></div>
-                            </div>
-                            <label class="campus-setup-field" for="insideDepartment">
-                                <span>Department</span>
-                                <select id="insideDepartment"></select>
-                            </label>
-                            <ul class="inside-check" id="insideChecklist"></ul>
-                            <details class="inside-preview" id="insidePreview" open>
-                                <summary>What the visitor sees</summary>
-                                <div class="inside-seg" role="group" aria-label="Which screen to preview">
-                                    <button type="button" id="insidePreviewNear" class="is-on">Near the building</button>
-                                    <button type="button" id="insidePreviewSteps">Steps</button>
-                                </div>
-                                <div id="insidePhone"></div>
-                                <button class="inside-hear" id="insideHearBtn" type="button"></button>
-                            </details>
-                        </div>
-
-                        <div class="campus-locate-box" id="campusLocateBox" role="status" hidden>
-                            <strong id="campusLocateTitle">Finding your location</strong>
-                            <span id="campusLocateStatus">Waiting for GPS…</span>
-                            <div class="campus-setup-actions">
-                                <button class="admin-primary-button" id="campusLocateUseBtn" type="button" disabled>Use this location</button>
-                                <button class="admin-cancel-button" id="campusLocateCancelBtn" type="button">Cancel</button>
-                            </div>
-                        </div>
-
-                        <p class="admin-message" id="campusSetupMessage" role="status" hidden></p>
-                        <div class="campus-setup-save">
-                            <span id="campusSetupStatus">No changes</span>
-                            <button class="admin-primary-button" id="campusSaveBtn" type="button">Save campus map</button>
-                        </div>
-                    </aside>
-                </div>
+                        </aside>
+                    </div>
                 </div>
             </section>
 
@@ -751,9 +516,9 @@
     <script src="campus_map.js?v=20261005-2"></script>
     <script src="gps_filter.js?v=20261012-1"></script>
     <script src="campus_gps.js?v=20261012-1"></script>
-    <script src="campus_setup.js?v=20261128-1"></script>
-    <script src="campus_routes_editor.js?v=20261128-1"></script>
-    <script src="campus_inside_editor.js?v=20261107-3"></script>
-    <script src="admin.js?v=20261211-1"></script>
+    <script src="campus_setup.js?v=20261211-2"></script>
+    <script src="campus_routes_editor.js?v=20261211-1"></script>
+    <script src="campus_inside_editor.js?v=20261211-1"></script>
+    <script src="admin.js?v=20261211-2"></script>
 </body>
 </html>
