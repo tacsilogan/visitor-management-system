@@ -31,7 +31,7 @@
     /** Where the editor stacks the map above the panel (matches style.css). */
     const SMALL_SCREEN = "(max-width: 1050px)";
     /** The map's layers, bottom to top. */
-    const LAYER_NAMES = ["band", "outline", "routes", "work", "edit", "gates", "pins", "gps"];
+    const LAYER_NAMES = ["band", "outline", "routes", "work", "trip", "edit", "gates", "pins", "gps"];
 
     const svg = function (path) {
         return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + path + '"/></svg>';
@@ -697,6 +697,10 @@
         if (!map || !S.loaded) {
             return;
         }
+        // A screen of a module (Try a trip) may frame the map itself.
+        if (hookAll("frame", S.screen).some(Boolean)) {
+            return;
+        }
         if (S.screen === "office" && office(S.code)) {
             const points = [];
             const pin = S.pins[S.code];
@@ -1113,11 +1117,12 @@
         return '<button class="ce-back" type="button" data-go="' + screen + '">' + ICON.back + esc(label) + "</button>";
     }
 
-    function needChips(s) {
+    /** Pin, Route and Inside, done or not, and any chip a part of the editor adds ("Not joined"). */
+    function needChips(s, extra) {
         return '<span class="ce-need" aria-hidden="true">'
             + [["Pin", s.pin], ["Route", s.route], ["Inside", s.inside]].map(function (pair) {
                 return '<span class="' + (pair[1] ? "is-done" : "") + '">' + (pair[1] ? ICON.check : ICON.dash) + pair[0] + "</span>";
-            }).join("") + "</span>";
+            }).join("") + (extra || "") + "</span>";
     }
 
     function loadingHtml() {
@@ -1154,10 +1159,12 @@
         const rows = list.map(function (item) {
             const s = status(item.code);
             const missing = [s.pin ? "" : "pin", s.route ? "" : "route", s.inside ? "" : "inside directions"].filter(Boolean);
-            const label = item.name + (item.active ? "" : " (archived)") + ": " + (missing.length ? "missing " + missing.join(", ") : "ready");
+            const problems = hookAll("officeProblem", item.code).filter(Boolean);
+            const label = item.name + (item.active ? "" : " (archived)") + ": " + (missing.length ? "missing " + missing.join(", ") : "ready")
+                + (problems.length ? "; " + problems.join("; ") : "");
             return '<li><button class="ce-orow' + (item.code === pinning ? " is-now" : "") + '" type="button" data-office="' + esc(item.code) + '" aria-label="' + esc(label) + '">'
                 + '<span class="ce-orow-name">' + esc(item.name) + (item.active ? "" : ' <small class="ce-archived">Archived</small>') + "</span>"
-                + ICON.chev + needChips(s) + "</button></li>";
+                + ICON.chev + needChips(s, hookAll("officeChip", item.code).join("")) + "</button></li>";
         }).join("");
         const summary = hook("settingsSummary");
         return '<header class="ce-ph"><h2>Set up the campus</h2><p>What visitors are guided by. Click an office, or its pin on the map.</p></header>'
@@ -1168,9 +1175,11 @@
             + '<span class="ce-row-text"><b>Boundary</b><small>' + (boundaryOk ? plural(S.boundary.length, "corner", "corners") + (saved ? " · saved " + esc(saved) : "") : "Draw the campus outline first") + "</small></span>" + ICON.chev + "</button>"
             + '<button class="ce-row" type="button" data-go="gates"><span class="ce-ico ' + (gatesOk ? "is-ok" : "is-todo") + '">' + (gatesOk ? ICON.check : ICON.gate) + "</span>"
             + '<span class="ce-row-text"><b>Gates</b><small>' + (gatesOk ? esc(S.gates.map(function (gate) { return gate.name; }).join(", ")) : "Where visitors come in") + "</small></span>" + ICON.chev + "</button>"
+            + hookAll("campusRows").join("")
             + "</section>"
             + '<section class="ce-group" aria-labelledby="ceOfficesTitle">'
             + '<div class="ce-gh-row"><h3 class="ce-gh" id="ceOfficesTitle">Offices</h3><span class="ce-gh-note">' + ready + " of " + total + " ready</span></div>"
+            + hookAll("officesTop").join("")
             + '<div class="ce-tools">'
             + '<div class="ce-filter" role="group" aria-label="Show">'
             + [["all", "All", listedOffices().length], ["todo", "Not ready", total - ready], ["ready", "Ready", ready]].map(function (filter) {
@@ -1676,6 +1685,12 @@
         openOffice: openOffice,
         fit: fit,
         frameMap: frameMap,
+        /** The first answer a part of the editor gives (e.g. "routes": the saved walking routes). */
+        hookFirst: hook,
+        /** Presses one of the editor's buttons (data-act) from code, e.g. "route-record". */
+        act: function (name, target) {
+            return actions[name] ? actions[name](target || null) : undefined;
+        },
         setMode: setMode,
         stopMode: stopMode,
         bannerText: bannerText,
@@ -1711,9 +1726,9 @@
             Object.assign(actions, module.actions || {});
         },
         core: core,
-        /** Opens a screen (overview, boundary, gates, office, settings) from elsewhere on the Admin page. */
+        /** Opens a screen (overview, boundary, gates, office, settings, trip) from elsewhere on the Admin page. */
         open: function (screen, code) {
-            const known = ["overview", "boundary", "gates", "office", "settings"];
+            const known = ["overview", "boundary", "gates", "office", "settings", "trip"];
             const target = known.indexOf(screen) === -1 ? "overview" : screen;
             if (!S.loaded) {
                 S.screen = target;

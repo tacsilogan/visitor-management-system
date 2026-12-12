@@ -1,10 +1,6 @@
 package ph.edu.isatu.visitor.ui
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import android.graphics.Bitmap
-import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -21,13 +17,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -35,7 +31,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,7 +41,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -67,7 +61,7 @@ private fun passState(pass: QrPassDto, nowMillis: Long): PassState = when {
 /**
  * The visitor pass the way the guard needs it: the QR code first, then whose it is, and the people
  * coming with the visitor (GROUP_VISITS.md), with Change while the list can still change.
- * While the pass can be scanned, the screen is at full brightness.
+ * The screen keeps the brightness the visitor set: the app doesn't change it.
  */
 @Composable
 internal fun PassCard(
@@ -81,7 +75,6 @@ internal fun PassCard(
     val adultsWithYou = peopleWithVisitor(people).any { it.isAdult }
     val bitmap = remember(payload) { generateQrBitmap(payload) }
     val state = passState(pass, System.currentTimeMillis())
-    if (state == PassState.READY) FullBrightness()
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.White),
         border = BorderStroke(1.dp, BorderSoft),
@@ -107,12 +100,12 @@ internal fun PassCard(
             PassPeopleBox(people, onChangePeople)
             when (state) {
                 PassState.READY -> PassHint(
-                    Icons.Rounded.LightMode,
+                    Icons.Rounded.Badge,
                     Color(0xFF9A6700),
                     if (adultsWithYou) {
-                        "Show it with your valid ID. Adults with you show theirs too. The screen is at full brightness for the scan."
+                        "Show it with your valid ID. Adults with you show theirs too."
                     } else {
-                        "Show it with a valid ID. The screen is at full brightness for the scan."
+                        "Show it with a valid ID."
                     },
                 )
                 PassState.LATER -> PassHint(
@@ -250,28 +243,6 @@ internal fun QuietCancelButton(label: String, enabled: Boolean, onClick: () -> U
             Text(label, color = MaterialTheme.colorScheme.error)
         }
     }
-}
-
-/** Full screen brightness while this is shown, then the phone's own setting again. */
-@Composable
-private fun FullBrightness() {
-    val activity = LocalContext.current.findActivity() ?: return
-    DisposableEffect(activity) {
-        val window = activity.window
-        val previous = window.attributes.screenBrightness
-        window.attributes = window.attributes.apply {
-            screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_FULL
-        }
-        onDispose {
-            window.attributes = window.attributes.apply { screenBrightness = previous }
-        }
-    }
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }
 
 internal fun generateQrBitmap(payload: String): Bitmap? = runCatching {

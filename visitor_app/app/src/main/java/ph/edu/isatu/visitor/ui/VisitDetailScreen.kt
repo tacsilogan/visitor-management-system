@@ -189,6 +189,7 @@ fun VisitDetailScreen(
                 viewModel.reportArrival(trackingAppointmentId, stopId, method, distance, accuracy)
             },
             onAskForHelp = viewModel::askOfficeForHelp,
+            onMeetingOver = viewModel::reportMeetingOver,
         )
         return
     }

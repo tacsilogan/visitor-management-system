@@ -170,7 +170,9 @@ the app guides visitors along them instead of pointing in a straight line
   each turn ahead ("In 25 meters, turn left") and at the turn ("Turn left now"), plus "You're
   off the path" and "You're going the wrong way" when needed.
 - One route helps more than its own office: going from one office to the next, or out with
-  **Guide me out** (to the gate nearest on foot), follows the routes that meet.
+  **Guide me out** (to the gate nearest on foot), follows the routes that meet. **Campus map ›
+  Try a trip** shows that way, or the gap when two offices' routes don't meet, and the overview
+  warns about any office that isn't joined (`NEXT_STOP.md`).
 - An office without a route keeps the dotted straight pointer, and arrival is still judged
   at the office pin.
 - **A route alone is enough.** An office with a route but no pin is placed where its newest
@@ -190,6 +192,7 @@ the app guides visitors along them instead of pointing in a straight line
 | `phone_tracker/campus_gps.js` | GPS sampling for pins, the route recorder, path math |
 | `phone_tracker/campus_setup.js` | Campus map editor: the map, the overview, an office's page, boundary, gates, pins, GPS pins, the save bar |
 | `phone_tracker/campus_routes_editor.js` | An office's walking routes: record, draw, review, edit; the visitor arrow settings |
+| `phone_tracker/campus_trip.js` | Try a trip, and the "not joined" warning (`NEXT_STOP.md`) |
 | `phone_tracker/campus_routes.php` | List routes (GET) |
 | `phone_tracker/admin_save_campus_route.php` | Add or edit a route (POST, administrators) |
 | `phone_tracker/admin_delete_campus_route.php` | Delete a route (POST, administrators) |

@@ -460,6 +460,13 @@ data class CampusStopDto(
     val arrivedAt: String? = null,
     /** "gps" or "visitor". */
     val arrivalMethod: String? = null,
+    /** When the meeting ended; null before that, or from an older server. */
+    val completedAt: String? = null,
+    /**
+     * "staff" when the office pressed Mark meeting done, "schedule" when its booked time ran out
+     * first; null while it goes on, or from an older server.
+     */
+    val completedBy: String? = null,
 )
 
 /**
@@ -535,6 +542,9 @@ data class ArrivalData(
 
 /** POST direction_help.php: "I can't find it". [stepNumber] counts from 1. */
 data class DirectionHelpRequest(val appointmentId: Long, val stepNumber: Int?)
+
+/** POST meeting_over.php: the visitor says the meeting at this stop is over (NEXT_STOP.md). */
+data class MeetingOverRequest(val appointmentId: Long)
 
 data class DirectionHelpData(
     val appointmentId: Long = 0,

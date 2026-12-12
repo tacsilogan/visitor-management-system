@@ -236,7 +236,7 @@ internal fun InsideStepScreen(
 }
 
 @Composable
-private fun InsideTopBar(title: String, voiceOn: Boolean, onToggleVoice: () -> Unit, onBack: () -> Unit) {
+internal fun InsideTopBar(title: String, voiceOn: Boolean, onToggleVoice: () -> Unit, onBack: () -> Unit) {
     // Navy under the status bar too, like every other screen's title bar.
     Column(Modifier.fillMaxWidth().background(IsatuBlueDark)) {
         Row(
@@ -295,11 +295,11 @@ private fun StepPhoto(photo: ImageBitmap?) {
 }
 
 @Composable
-private fun HearAgain(onHear: () -> Unit) {
-    TextButton(onClick = onHear, modifier = Modifier.height(36.dp)) {
+internal fun HearAgain(onHear: () -> Unit, label: String = "Hear again", modifier: Modifier = Modifier) {
+    TextButton(onClick = onHear, modifier = modifier.height(36.dp)) {
         Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(6.dp))
-        Text("Hear again", fontWeight = FontWeight.SemiBold)
+        Text(label, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -465,7 +465,7 @@ internal fun DirectionsPreview(directions: OfficeDirections, onClose: () -> Unit
             ) {
                 PlaceHeading(directions)
                 if (directions.message.isNotBlank()) DescriptionBox(directions.message)
-                HearAgain { voice.speak(line, urgent = true) }
+                HearAgain(onHear = { voice.speak(line, urgent = true) })
             }
             PrimaryButton("Done", onClose, Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 12.dp))
         }

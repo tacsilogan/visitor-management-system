@@ -14153,6 +14153,12 @@ body[data-office-state="is-stopped"] .ofc-dot {
     font-weight: 600;
 }
 
+/* The visitor said the meeting is over (NEXT_STOP.md): a reminder to press Meeting done. */
+.ofc-tbody > .ofc-tnote.is-amber {
+    color: var(--ofc-amber);
+    font-weight: 600;
+}
+
 .office-page .ofc-titem > .ofc-btn {
     grid-column: 2;
     justify-self: start;
@@ -18150,6 +18156,231 @@ body[data-adm-view="campus"]:has(.ce-savebar:not([hidden])) .office-toast[popove
 
 .ce-label.is-gate.leaflet-tooltip {
     color: #0b6b48;
+}
+
+/* Try a trip (campus_trip.js, NEXT_STOP.md) */
+.ce-need span.ce-chip-warn {
+    padding: 2px 8px;
+    background: var(--ofc-amber-bg);
+    color: var(--ofc-amber);
+}
+
+.ce-joinwarn {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px;
+    margin: 0 0 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--ofc-amber-line);
+    border-radius: 12px;
+    background: var(--ofc-amber-bg);
+    color: var(--ofc-text);
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+.ce-joinwarn > svg {
+    width: 18px;
+    height: 18px;
+    margin-top: 1px;
+    fill: none;
+    stroke: var(--ofc-amber);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.ce-joinwarn b {
+    display: block;
+    color: var(--ofc-amber);
+    font-size: 13px;
+}
+
+.ce-joinwarn p {
+    margin: 2px 0 4px;
+}
+
+.ce-trip-form {
+    display: grid;
+    gap: 10px;
+    margin-bottom: 14px;
+}
+
+.ce-trip-field {
+    display: grid;
+    grid-template-columns: 74px minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+    color: var(--ofc-text);
+    font-size: 12.5px;
+    font-weight: 600;
+}
+
+.ce-trip-field > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.office-page .ce-trip-field select {
+    width: 100%;
+    height: 40px;
+    margin: 0;
+    padding: 0 10px;
+    border: 1.5px solid #c9d2de;
+    border-radius: 10px;
+    background: #ffffff;
+    color: var(--ofc-ink);
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 400;
+}
+
+.office-page .ce-trip-field select:focus {
+    border-color: var(--ofc-blue);
+    outline: 0;
+    box-shadow: 0 0 0 3px rgba(7, 85, 181, 0.14);
+}
+
+.ce-trip-ab {
+    display: inline-grid;
+    width: 20px;
+    height: 20px;
+    place-items: center;
+    border-radius: 50%;
+    background: #0757b9;
+    color: #ffffff;
+    font-size: 11px;
+    font-style: normal;
+    font-weight: 700;
+}
+
+.ce-trip-ab.is-b {
+    background: #0757b9;
+}
+
+.ce-trip-card {
+    display: grid;
+    justify-items: start;
+    gap: 6px;
+    margin-bottom: 12px;
+    padding: 12px 14px;
+    border: 1px solid var(--ofc-line);
+    border-radius: 14px;
+    background: #ffffff;
+    color: var(--ofc-text);
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.ce-trip-card.is-ok {
+    border-color: #b7dfc7;
+    background: #f3fbf6;
+}
+
+.ce-trip-card.is-bad {
+    border-color: #f3c4bf;
+    background: #fff6f5;
+}
+
+.ce-trip-card > b {
+    color: var(--ofc-ink);
+    font-size: 14px;
+}
+
+.ce-trip-card p {
+    margin: 0;
+}
+
+.ce-trip-figures {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+}
+
+.ce-trip-figures b {
+    color: var(--ofc-ink);
+    font-size: 22px;
+    line-height: 1.2;
+}
+
+.ce-trip-figures span {
+    color: var(--ofc-muted);
+    font-size: 13px;
+}
+
+.ce-trip-card .ce-trip-note {
+    color: var(--ofc-amber);
+    font-size: 12.5px;
+}
+
+.ce-trip-routes {
+    display: grid;
+    gap: 6px;
+    margin-bottom: 12px;
+    color: var(--ofc-text);
+    font-size: 13px;
+}
+
+.ce-trip-routes ul {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.ce-trip-routes li {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.ce-trip-routes li > i {
+    width: 10px;
+    height: 10px;
+    flex: none;
+    margin-top: 5px;
+    border-radius: 50%;
+}
+
+.ce-trip-routes li small {
+    display: block;
+    color: var(--ofc-muted);
+    font-size: 12px;
+}
+
+.ce-trip-fix {
+    display: grid;
+    gap: 8px;
+    padding: 12px 14px;
+    border: 1px dashed #c9d2de;
+    border-radius: 14px;
+    color: var(--ofc-text);
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.ce-trip-fix p {
+    margin: 0;
+}
+
+.ce-trip-pin span {
+    display: grid;
+    width: 26px;
+    height: 26px;
+    place-items: center;
+    border: 3px solid #ffffff;
+    border-radius: 50%;
+    box-sizing: border-box;
+    box-shadow: 0 1px 5px rgba(20, 35, 55, 0.45);
+    color: #ffffff;
+    font: 700 12px var(--font-ui);
+}
+
+.ce-label.ce-trip-gap.leaflet-tooltip {
+    color: #b42318;
 }
 
 .ce-panel button:focus-visible,

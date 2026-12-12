@@ -109,7 +109,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -145,7 +144,16 @@ import ph.edu.isatu.visitor.navigation.LocationFix
 import ph.edu.isatu.visitor.navigation.NavigationPreferences
 import ph.edu.isatu.visitor.navigation.OfficeDirections
 import ph.edu.isatu.visitor.navigation.VisitScreen
+import ph.edu.isatu.visitor.navigation.asksIfMeetingOver
+import ph.edu.isatu.visitor.navigation.canSayMeetingOver
+import ph.edu.isatu.visitor.navigation.currentStop
+import ph.edu.isatu.visitor.navigation.endedBySchedule
 import ph.edu.isatu.visitor.navigation.mustLeaveBuilding
+import ph.edu.isatu.visitor.navigation.waitsForVisitor
+import ph.edu.isatu.visitor.navigation.sameBuilding
+import ph.edu.isatu.visitor.navigation.showsNextStop
+import ph.edu.isatu.visitor.navigation.stopAfter
+import ph.edu.isatu.visitor.navigation.stopBefore
 import ph.edu.isatu.visitor.navigation.toDirections
 import ph.edu.isatu.visitor.navigation.LineHeading
 import ph.edu.isatu.visitor.navigation.LockedRoute
@@ -204,6 +212,8 @@ fun TrackingMapScreen(
     onArrival: (stopAppointmentId: Long, method: String, distanceMeters: Double?, accuracyMeters: Double?) -> Unit,
     /** "I can't find it": tells the office which step (counting from 1) the visitor stopped at. */
     onAskForHelp: suspend (stopAppointmentId: Long, stepNumber: Int?) -> HelpResult,
+    /** "Is your meeting over?" Yes: reminds the office of that stop to mark it done (NEXT_STOP.md). */
+    onMeetingOver: (stopAppointmentId: Long) -> Unit = {},
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -324,8 +334,12 @@ fun TrackingMapScreen(
         entryPoint = point
     }
 
+    // The stops the visitor said were over (NEXT_STOP.md): before their office marked them done
+    // (they stay "checked in" on the server), or after their booked time ran out. Kept on the phone.
+    var saidOver by remember(visit.trackingAppointmentId) { mutableStateOf(preferences.saidOverStops(visit.trackingAppointmentId)) }
+    val stopsOnMap = campusMap?.stops.orEmpty()
     // Where to guide: the office, or once every stop is done (or on request) a gate.
-    val destination = campusMap?.destination
+    val destination = if (campusMap == null) null else currentStop(stopsOnMap, saidOver, campusMap.destination)
     val allStopsDone = campusMap != null && destination == null
     var exitRequested by rememberSaveable(visit.trackingAppointmentId) { mutableStateOf(false) }
     val exitMode = exitRequested || allStopsDone
@@ -367,12 +381,25 @@ fun TrackingMapScreen(
     // their next stop is somewhere else. They say when they are outside.
     var outsideStop by remember { mutableLongStateOf(preferences.outsideStop) }
     var headingOutOf by rememberSaveable { mutableLongStateOf(0L) }
-    val finishedStop = campusMap?.stops.orEmpty().lastOrNull { it.status == "completed" && it.arrivedAt != null }
+    val finishedStop = stopsOnMap.lastOrNull { (it.status == "completed" || it.appointmentId in saidOver) && it.arrivedAt != null }
     val leavingStop = campusMap?.stops.orEmpty().firstOrNull { it.appointmentId == headingOutOf }
         ?: finishedStop?.takeIf { it.appointmentId != outsideStop && mustLeaveBuilding(it.building, destination?.building) }
     val leaving = remember(leavingStop) { leavingStop?.toDirections() }
     val stepOnScreen = insideStep.takeIf { it >= 0 && !exitMode && directions?.steps?.getOrNull(it) != null }
-    val mapHidden = leaving != null || stepOnScreen != null
+    // A meeting just ended (or the visitor said it was over): the Next stop screen comes first, once.
+    var nextStopSeenFor by remember { mutableLongStateOf(preferences.nextStopSeenFor) }
+    // A stop whose booked time ran out before the visitor ever reached it had no meeting to finish.
+    val justFinished = destination?.let { stopBefore(stopsOnMap, it, saidOver) }
+        ?.takeUnless { endedBySchedule(it) && it.arrivedAt == null }
+    val nextStopOnScreen = !exitRequested && showsNextStop(destination, justFinished, nextStopSeenFor)
+    // The next office is in the building of the one just finished: no walk outside, no "Are you at the building?".
+    val sameBuildingAsLast = destination?.let { next -> justFinished?.let { sameBuilding(it.building, next.building) } } == true
+    fun leaveNextStop() {
+        val finished = justFinished ?: return
+        preferences.nextStopSeenFor = finished.appointmentId
+        nextStopSeenFor = finished.appointmentId
+    }
+    val mapHidden = leaving != null || stepOnScreen != null || nextStopOnScreen
 
     var snapshot by remember { mutableStateOf(GuidanceSnapshot(GuidancePhase.WAITING_FOR_FIX)) }
     val arrivalRule = remember(campusMap?.arrivalDistanceMeters, campusMap?.arrivalMaxAccuracyMeters) {
@@ -511,7 +538,7 @@ fun TrackingMapScreen(
     }
     fun closeSteps() {
         showStep(-1)
-        if (snapshot.phase == GuidancePhase.AT_BUILDING) nearCardOpen = true
+        if (snapshot.phase == GuidancePhase.AT_BUILDING && !sameBuildingAsLast) nearCardOpen = true
     }
     fun askForHelp(step: Int?) {
         val guide = directions ?: return
@@ -556,6 +583,91 @@ fun TrackingMapScreen(
                 if (insideStep < 0 && leaving == null) nearCardOpen = true
             }
         }
+    }
+
+    // The Next stop screen: what ended, where to go next, how far along the walkways (NEXT_STOP.md).
+    val visibleStops = stopsOnMap.filter { it.status !in setOf("cancelled", "rejected", "unanswered") }
+    val nextStopInfo = remember(nextStopOnScreen, destination, justFinished, planner, boundary, steady == null, outsideStop) {
+        val next = destination
+        val finished = justFinished
+        if (!nextStopOnScreen || next == null || finished == null) return@remember null
+        val same = sameBuilding(finished.building, next.building)
+        val from = finished.point() ?: steady?.point
+        val to = next.point()
+        val plan = if (!same && from != null && to != null) planner.plan(from, to, null, next.officeCode) else null
+        val meters = plan?.lengthMeters ?: if (from != null && to != null) GeoMath.distanceMeters(from, to) else null
+        NextStopInfo(
+            finishedOffice = finished.label,
+            ended = when {
+                finished.status != "completed" -> MeetingEnd.VISITOR
+                endedBySchedule(finished) -> MeetingEnd.BOOKED_TIME
+                else -> MeetingEnd.OFFICE
+            },
+            doneAt = finished.completedAt?.let { formatTimeOfDay(it) },
+            next = next.toDirections(),
+            stopLabel = "Stop ${visibleStops.indexOfFirst { it.appointmentId == next.appointmentId } + 1} of ${visibleStops.size}",
+            sameBuilding = same,
+            leaveBuilding = finished.building.takeIf {
+                finished.arrivedAt != null && finished.appointmentId != outsideStop && mustLeaveBuilding(it, next.building)
+            },
+            meters = meters,
+            minutes = meters?.let { if (plan != null) walkingMinutesAlongPath(it) else walkingMinutes(it) },
+            alongPaths = plan != null,
+            sketch = if (!same && from != null && to != null) {
+                TripSketchModel(
+                    boundary = boundary,
+                    walkways = campusMap?.walkingRoutes.orEmpty().mapNotNull { it.toWalkway()?.points },
+                    path = plan?.points,
+                    from = from,
+                    to = to,
+                    gates = campusMap?.gates.orEmpty().map { GeoPoint(it.latitude, it.longitude) },
+                )
+            } else {
+                null
+            },
+        )
+    }
+    LaunchedEffect(nextStopInfo?.next?.appointmentId) {
+        nextStopInfo?.let { info ->
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            say(info.spokenLine { displayDistance(it, unit) })
+        }
+    }
+    // "Is your meeting over?": asked by itself once the booked time is over (the server ended the
+    // stop, or the office hasn't marked it done), with another office next; or when the visitor taps
+    // Meeting over. Checked every half minute; "Not yet" asks again 10 minutes later.
+    var halfMinute by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000)
+            halfMinute = System.currentTimeMillis()
+        }
+    }
+    var askAgainAt by remember(stopId) { mutableLongStateOf(preferences.askIfOverAgainAt(stopId)) }
+    var askNow by remember(stopId) { mutableStateOf(false) }
+    val askIfOver = !exitRequested && (
+        (askNow && canSayMeetingOver(stopsOnMap, destination, saidOver)) || asksIfMeetingOver(
+            stops = stopsOnMap,
+            stop = destination,
+            saidOver = saidOver,
+            nowMillis = halfMinute + clockOffsetMillis,
+            endMillis = serverTimeMillis(destination?.scheduledEndAt),
+            askAgainAt = askAgainAt,
+        )
+    )
+    fun meetingIsOver() {
+        val stop = destination ?: return
+        askNow = false
+        saidOver = saidOver + stop.appointmentId
+        preferences.saveSaidOver(visit.trackingAppointmentId, saidOver)
+        // A stop the server already ended at its booked time needs no reminder to the office.
+        if (stop.status == "checked_in") onMeetingOver(stop.appointmentId)
+    }
+    fun meetingNotOverYet() {
+        askNow = false
+        val later = halfMinute + clockOffsetMillis + ASK_IF_OVER_AGAIN_MILLIS
+        preferences.askIfOverLater(stopId, later)
+        askAgainAt = later
     }
 
     // Map camera: follows the visitor heading-up until they drag the map.
@@ -605,7 +717,32 @@ fun TrackingMapScreen(
     }
 
     Box(Modifier.fillMaxSize()) {
-        if (leaving != null && leavingStop != null) {
+        if (nextStopInfo != null) {
+            NextStopScreen(
+                info = nextStopInfo,
+                distanceText = { displayDistance(it, unit) },
+                voiceOn = voiceOn,
+                onToggleVoice = toggleVoice,
+                onHear = { say(nextStopInfo.spokenLine { displayDistance(it, unit) }) },
+                onBack = onBack,
+                onStart = {
+                    leaveNextStop()
+                    following = true
+                },
+                onShowSteps = {
+                    leaveNextStop()
+                    nearCardAnswered = true
+                    directions?.let {
+                        showStep(0)
+                        say(it.stepLine(0))
+                    }
+                },
+                onHere = {
+                    leaveNextStop()
+                    arriveAtOffice()
+                },
+            )
+        } else if (leaving != null && leavingStop != null) {
             BackHandler(enabled = headingOutOf != 0L) { headingOutOf = 0L }
             LaunchedEffect(leavingStop.appointmentId) { say(leaving.leavingLine()) }
             HeadingOutWithPhoto(
@@ -655,6 +792,14 @@ fun TrackingMapScreen(
                         voiceStatus = voiceStatus,
                         keepScreenOn = keepScreenOn,
                         clockOffsetMillis = clockOffsetMillis,
+                        currentStopId = destination?.appointmentId ?: visit.currentStopId,
+                        saidOver = saidOver,
+                        // The meeting ended before the office marked it done: the visitor says so.
+                        onMeetingOver = if (!askIfOver && canSayMeetingOver(stopsOnMap, destination, saidOver)) {
+                            { askNow = true }
+                        } else {
+                            null
+                        },
                         directions = directions?.takeIf { (it.hasSteps || it.message.isNotBlank()) && !arrivedHere && !exitMode },
                         onHowToFind = {
                             if (directions?.hasSteps == true) {
@@ -782,7 +927,34 @@ fun TrackingMapScreen(
             }
 
         }
-        if (nearCardOpen && directions != null && stepOnScreen == null && leaving == null && officeTarget()) {
+        if (askIfOver && !nearCardOpen && stepOnScreen == null && leaving == null && !nextStopOnScreen && helpPrompt == null && destination != null) {
+            val after = stopAfter(stopsOnMap, destination, saidOver)
+            if (after != null) {
+                val afterDirections = after.toDirections()
+                val timeRanOut = waitsForVisitor(stopsOnMap, destination, saidOver)
+                if (askNow) BackHandler { askNow = false }
+                MeetingOverCard(
+                    office = destination.label,
+                    reason = meetingOverReason(
+                        office = destination.label,
+                        bookedUntil = destination.scheduledEndAt?.takeIf { destination.visitType != "walk_in" }?.let { formatTimeOfDay(it) },
+                        timeRanOut = timeRanOut,
+                        pastEnd = serverTimeMillis(destination.scheduledEndAt)?.let { halfMinute + clockOffsetMillis >= it } == true,
+                    ),
+                    remindsOffice = !timeRanOut,
+                    nextOffice = after.label,
+                    nextLine = listOfNotNull(
+                        after.scheduledStartAt?.takeIf { after.visitType != "walk_in" }?.let { formatTimeOfDay(it) },
+                        afterDirections.place.takeIf { afterDirections.building.isNotBlank() },
+                    ).joinToString(" • "),
+                    nextNumber = visibleStops.indexOfFirst { it.appointmentId == after.appointmentId } + 1,
+                    onYes = { meetingIsOver() },
+                    onNotYet = { meetingNotOverYet() },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
+        }
+        if (nearCardOpen && directions != null && stepOnScreen == null && leaving == null && !nextStopOnScreen && officeTarget()) {
             BackHandler { nearCardOpen = false }
             NearBuildingCard(
                 directions = directions,
@@ -1180,6 +1352,10 @@ private fun VisitSheet(
     voiceStatus: VoiceGuide.Status,
     keepScreenOn: Boolean,
     clockOffsetMillis: Long,
+    currentStopId: Long?,
+    saidOver: Set<Long>,
+    /** Set when the visitor can say the meeting here is over: it asks "Is your meeting over?". */
+    onMeetingOver: (() -> Unit)?,
     directions: OfficeDirections?,
     onHowToFind: () -> Unit,
     onShowPass: () -> Unit,
@@ -1247,6 +1423,13 @@ private fun VisitSheet(
                     ) { Text("Guide me out", fontWeight = FontWeight.SemiBold) }
                 }
             }
+            if (onMeetingOver != null) {
+                Button(
+                    onClick = onMeetingOver,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                ) { Text("Meeting over? Go to your next stop", fontWeight = FontWeight.SemiBold) }
+            }
         } else Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (visit.passPayload != null) {
                 Button(
@@ -1291,11 +1474,11 @@ private fun VisitSheet(
 
         HorizontalDivider(color = BorderSoft)
         SheetSection("Your visit") {
-            VisitTimes(visit, clockOffsetMillis)
+            VisitTimes(visit, currentStopId, clockOffsetMillis)
             visit.reference?.let { SheetLine("Reference", it) }
         }
         if (visit.stops.size > 1) {
-            SheetSection("Office stops") { StopProgress(visit.stops, visit.currentStopId, campusMap?.stops.orEmpty()) }
+            SheetSection("Office stops") { StopProgress(visit.stops, currentStopId, campusMap?.stops.orEmpty(), saidOver) }
         }
         SheetSection("Directions") {
             Text(
@@ -1412,12 +1595,12 @@ private fun SharingBadge(sharing: SharingState) {
 
 /** Check-in time, live time on campus, and the booked slot of the current stop. */
 @Composable
-private fun VisitTimes(visit: CampusVisit, clockOffsetMillis: Long) {
+private fun VisitTimes(visit: CampusVisit, currentStopId: Long?, clockOffsetMillis: Long) {
     val now = rememberNow() + clockOffsetMillis
     val checkedIn = serverTimeMillis(visit.checkedInAt)
     visit.checkedInAt?.let { SheetLine("Checked in", formatTimeOfDay(it)) }
     if (checkedIn != null && now >= checkedIn) SheetLine("Time on campus", formatDuration(now - checkedIn))
-    val slot = visit.stops.firstOrNull { it.id == visit.currentStopId } ?: visit.appointment
+    val slot = visit.stops.firstOrNull { it.id == currentStopId } ?: visit.appointment
     if (slot != null && slot.visitType != "walk_in" && slot.scheduledStartAt.isNotBlank() && slot.scheduledEndAt.isNotBlank()) {
         SheetLine("Your slot", formatTimeSpan(slot.scheduledStartAt, slot.scheduledEndAt))
         serverTimeMillis(slot.scheduledEndAt)?.let { end ->
@@ -1433,11 +1616,12 @@ private fun VisitTimes(visit: CampusVisit, clockOffsetMillis: Long) {
 
 /** A visit's offices in order, with each stop's state. */
 @Composable
-private fun StopProgress(stops: List<AppointmentDto>, currentStopId: Long?, places: List<CampusStopDto>) {
+private fun StopProgress(stops: List<AppointmentDto>, currentStopId: Long?, places: List<CampusStopDto>, saidOver: Set<Long>) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         stops.forEachIndexed { index, stop ->
             val current = stop.id == currentStopId
-            val done = stop.status in setOf("completed", "window_closed")
+            val over = stop.id in saidOver && stop.status == "checked_in"
+            val done = stop.status in setOf("completed", "window_closed") || over
             val inactive = stop.status in setOf("cancelled", "rejected", "unanswered")
             val place = places.firstOrNull { it.appointmentId == stop.id }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1467,7 +1651,7 @@ private fun StopProgress(stops: List<AppointmentDto>, currentStopId: Long?, plac
                     Text(
                         listOfNotNull(
                             if (stop.visitType == "walk_in") "Walk-in" else formatTimeOfDay(stop.scheduledStartAt),
-                            stopProgressLabel(stop.status, current),
+                            if (over) "Over, the office will mark it done" else stopProgressLabel(stop.status, current),
                             place?.location?.takeIf { it.isNotBlank() },
                         ).joinToString(" • "),
                         style = MaterialTheme.typography.bodySmall,
@@ -1486,20 +1670,11 @@ private fun stopProgressLabel(status: String, current: Boolean): String = when {
     else -> statusLabel(status)
 }
 
-/** The pass, large and at full screen brightness, for the check-out scan at the gate. */
+/** The pass, large, for the check-out scan at the gate. The screen keeps the visitor's own brightness. */
 @Composable
 private fun PassDialog(payload: String, visitorName: String, reference: String?, onDismiss: () -> Unit) {
     val bitmap = remember(payload) { generateQrBitmap(payload) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        DisposableEffect(window) {
-            window?.let {
-                val attributes = it.attributes
-                attributes.screenBrightness = 1f
-                it.attributes = attributes
-            }
-            onDispose { }
-        }
         Surface(
             modifier = Modifier.fillMaxWidth().padding(20.dp),
             shape = RoundedCornerShape(24.dp),
@@ -1650,6 +1825,10 @@ private fun rememberNow(): Long {
     return now
 }
 
+/** Where the office is for guiding: its pin, or where its route ends; null when neither is known. */
+private fun CampusStopDto.point(): GeoPoint? =
+    if (latitude != null && longitude != null) GeoPoint(latitude, longitude) else null
+
 /** A recorded route as the planner uses it, or null when it has fewer than two points. */
 private fun WalkingRouteDto.toWalkway(): Walkway? {
     val line = points.mapNotNull { pair -> if (pair.size >= 2) GeoPoint(pair[0], pair[1]) else null }
@@ -1712,6 +1891,8 @@ private fun formatClock(seconds: Int): String = String.format(Locale.US, "%d:%02
 private val SHEET_PEEK = 196.dp
 private const val ENTRY_MAX_ACCURACY_METERS = 30f
 private const val ENTRY_WINDOW_MILLIS = 10 * 60_000L
+/** "Not yet, I'm still in the meeting": ask again this much later. */
+private const val ASK_IF_OVER_AGAIN_MILLIS = 10 * 60_000L
 private val BannerSlate = Color(0xFF334155)
 private val BannerOrange = Color(0xFFC2410C)
 private val BannerTeal = Color(0xFF0F766E)

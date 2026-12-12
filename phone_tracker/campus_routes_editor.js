@@ -189,7 +189,8 @@
     function drawSaved(layer) {
         const working = Boolean(R.recorder || R.drawing || R.draft);
         const onOffice = S.screen === "office";
-        const quiet = S.screen === "boundary" || S.screen === "gates";
+        // On Try a trip (campus_trip.js) the trip is drawn on top and the routes stay in the background.
+        const quiet = S.screen === "boundary" || S.screen === "gates" || S.screen === "trip";
         R.list.forEach(function (route) {
             if (!Array.isArray(route.points) || route.points.length < 2) {
                 return;
@@ -1408,6 +1409,10 @@
         routeStep: routeStep,
         routeCount: function (code) {
             return routesFor(code).length;
+        },
+        /** The saved routes, for Try a trip (campus_trip.js). */
+        routes: function () {
+            return R.list;
         },
         routePoints: function (code) {
             return routesFor(code).reduce(function (all, route) { return all.concat(route.points || []); }, []);

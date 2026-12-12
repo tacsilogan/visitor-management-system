@@ -59,6 +59,34 @@ class NavigationPreferences(context: Context) {
         get() = preferences.getLong(KEY_OUTSIDE_STOP, 0L)
         set(value) = preferences.edit { putLong(KEY_OUTSIDE_STOP, value) }
 
+    /** The finished stop whose Next stop screen the visitor has moved on from (NEXT_STOP.md). */
+    var nextStopSeenFor: Long
+        get() = preferences.getLong(KEY_NEXT_STOP_SEEN, 0L)
+        set(value) = preferences.edit { putLong(KEY_NEXT_STOP_SEEN, value) }
+
+    /**
+     * The stops of this visit the visitor said were over before their office marked them done
+     * ("Is your meeting over?"). Only the latest visit's are kept.
+     */
+    fun saidOverStops(visitId: Long): Set<Long> {
+        if (preferences.getLong(KEY_SAID_OVER_VISIT, 0L) != visitId) return emptySet()
+        return preferences.getString(KEY_SAID_OVER_STOPS, "").orEmpty().split(",").mapNotNull { it.trim().toLongOrNull() }.toSet()
+    }
+
+    fun saveSaidOver(visitId: Long, stops: Set<Long>) = preferences.edit {
+        putLong(KEY_SAID_OVER_VISIT, visitId)
+        putString(KEY_SAID_OVER_STOPS, stops.joinToString(","))
+    }
+
+    /** "Not yet, I'm still in the meeting": when to ask about this stop again, in milliseconds. */
+    fun askIfOverAgainAt(stopId: Long): Long =
+        if (preferences.getLong(KEY_OVER_LATER_STOP, 0L) == stopId) preferences.getLong(KEY_OVER_LATER_AT, 0L) else 0L
+
+    fun askIfOverLater(stopId: Long, atMillis: Long) = preferences.edit {
+        putLong(KEY_OVER_LATER_STOP, stopId)
+        putLong(KEY_OVER_LATER_AT, atMillis)
+    }
+
     /** When the visitor first reached this stop's building, in milliseconds; 0 until then. */
     fun reachedBuildingAt(stopId: Long): Long =
         if (preferences.getLong(KEY_REACHED_STOP, 0L) == stopId) preferences.getLong(KEY_REACHED_AT, 0L) else 0L
@@ -90,6 +118,11 @@ class NavigationPreferences(context: Context) {
 
     private companion object {
         const val KEY_OUTSIDE_STOP = "outside_stop_id"
+        const val KEY_NEXT_STOP_SEEN = "next_stop_seen_for"
+        const val KEY_SAID_OVER_VISIT = "said_over_visit_id"
+        const val KEY_SAID_OVER_STOPS = "said_over_stop_ids"
+        const val KEY_OVER_LATER_STOP = "over_later_stop_id"
+        const val KEY_OVER_LATER_AT = "over_later_at"
         const val KEY_INSIDE_STOP = "inside_stop_id"
         const val KEY_INSIDE_STEP = "inside_step"
         const val KEY_REACHED_STOP = "reached_stop_id"

@@ -40,7 +40,8 @@ the existing tracking, route-history, and retention code is reused unchanged.
 - One scan checks in every approved stop. A stop approved later, while the visitor is on
   campus, joins the active check-in without another scan.
 - An office marks its stop done with **Mark meeting done**. Tracking continues because the
-  visitor is still on campus.
+  visitor is still on campus. A stop nobody marks ends at its booked time. The app then shows the
+  way to the next office, asking first whether the meeting is over (`NEXT_STOP.md`).
 - The visit ends when Security scans the visit pass a second time at the gate (or presses
   **End visit**); stops still waiting for an office decision are then cancelled and their
   offices told the visitor left. It also ends on a confirmed campus exit or at the end of

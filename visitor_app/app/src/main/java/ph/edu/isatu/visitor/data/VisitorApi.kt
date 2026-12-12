@@ -126,4 +126,8 @@ interface VisitorApi {
 
     @POST("direction_help.php")
     suspend fun requestDirectionHelp(@Body request: DirectionHelpRequest): Response<ApiEnvelope<DirectionHelpData>>
+
+    /** The reply has the same fields as direction_help.php's: office_told and already_told. */
+    @POST("meeting_over.php")
+    suspend fun reportMeetingOver(@Body request: MeetingOverRequest): Response<ApiEnvelope<DirectionHelpData>>
 }

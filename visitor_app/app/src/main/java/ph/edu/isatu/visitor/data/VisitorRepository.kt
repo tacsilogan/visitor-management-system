@@ -248,6 +248,10 @@ class VisitorRepository(
     suspend fun requestDirectionHelp(stopAppointmentId: Long, stepNumber: Int?): DirectionHelpData =
         apiClient.requireData(apiClient.api.requestDirectionHelp(DirectionHelpRequest(stopAppointmentId, stepNumber)))
 
+    /** "Is your meeting over?" Yes: the office is reminded to mark the meeting done. */
+    suspend fun reportMeetingOver(stopAppointmentId: Long): DirectionHelpData =
+        apiClient.requireData(apiClient.api.reportMeetingOver(MeetingOverRequest(stopAppointmentId)))
+
     suspend fun queueLocation(appointmentId: Long, sessionId: Long, location: Location) {
         locationQueue.insert(
             QueuedLocation(

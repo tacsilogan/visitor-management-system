@@ -13,7 +13,7 @@ const ACTIVITY_SIGNIN_ACTIONS = ["auth.signed_in", "auth.signed_out", "mobile.si
 const ACTIVITY_DECISION_ACTIONS = ["appointment.approved", "appointment.rejected", "appointment.reschedule_proposed", "appointment.stop_completed"];
 const ACTIVITY_GATE_ACTIONS = [
     "appointment.checked_in", "appointment.completed", "appointment.qr_override_created", "visit.checked_in", "visit.completed",
-    "presence.left_campus", "presence.returned_to_campus", "visit.arrived", "visit.help_requested",
+    "presence.left_campus", "presence.returned_to_campus", "visit.arrived", "visit.help_requested", "visit.meeting_over_reported",
     // The ID check at the gate and the people with a visitor (GROUP_VISITS.md).
     "appointment.pass_refused", "visit_person.refused", "visit_person.left", "visit_person.checked_in",
 ];
@@ -289,6 +289,14 @@ function activity_describe(array $row): array
                 ucfirst($visitorName) . " couldn't find " . $helpAt . " and stopped" . $stepNote
                     . (empty($details["office_told"]) ? ". The office has no active staff account to tell" : ""),
                 "warn",
+            ];
+        case "visit.meeting_over_reported":
+            $overAt = $detailOffice !== "" ? $detailOffice : ($office !== "" ? $office : "their office");
+            return [
+                "Said a meeting was over",
+                ucfirst($visitorName) . " said the meeting at " . $overAt . " was over and went on to their next office"
+                    . (empty($details["office_told"]) ? ". The office has no active staff account to remind" : ". The office was reminded to mark it done"),
+                "info",
             ];
 
         case "office.availability_updated":

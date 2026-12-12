@@ -268,6 +268,18 @@ jobs:
           # The tap that counts as arrived.
           reply=$(send -H "Authorization: Bearer $token" -d "{\"appointment_id\":$id,\"method\":\"visitor\"}" "$api/arrival.php")
           contains "$reply" '"arrival_method":"visitor"' || fail "The visitor's arrival tap was not recorded: ${reply:0:300}"
+          # Each stop says when its office pressed Mark meeting done (null until then), for the Next stop screen.
+          reply=$(send -H "Authorization: Bearer $token" "$api/campus_map.php?appointment_id=$id")
+          contains "$reply" '"completed_at":null,"completed_by":null' || fail "campus_map.php did not answer with completed_at and completed_by: ${reply:0:400}"
+          # "Is your meeting over?" Yes: the office is reminded once, and a second tap does not remind it again.
+          reply=$(send -H "Authorization: Bearer $token" -d "{\"appointment_id\":$id}" "$api/meeting_over.php")
+          contains "$reply" '"office_told":true' || fail "Saying the meeting was over did not remind the office: ${reply:0:300}"
+          contains "$reply" '"already_told":false' || fail "Saying the meeting was over did not remind the office: ${reply:0:300}"
+          reply=$(send -H "Authorization: Bearer $token" -d "{\"appointment_id\":$id}" "$api/meeting_over.php")
+          contains "$reply" '"already_told":true' || fail "Saying the meeting was over twice reminded the office twice: ${reply:0:300}"
+          # Only the office ends a meeting: the stop is still in progress.
+          status=$(docker exec db mariadb -uisatu -pisatu-secret app -N -e "SELECT status FROM appointments WHERE id = $id")
+          [ "$status" = "checked_in" ] || fail "Saying the meeting was over changed the stop to $status"
 
       - name: Startup log
         if: always()

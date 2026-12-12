@@ -492,8 +492,10 @@ paths:
         or null), building, floor, room, visitor_message and direction_steps (what to do past the
         building door, written in Campus Map > Inside: [{text, photo}, ...] in walking order, photo
         relative to phone_tracker or empty; see INDOOR_DIRECTIONS.md), status,
-        visit_type, scheduled_start_at, scheduled_end_at, and arrived_at and arrival_method once the
-        arrival is recorded. destination is the first stop still to visit, and null once every stop is
+        visit_type, scheduled_start_at, scheduled_end_at, arrived_at and arrival_method once the
+        arrival is recorded, completed_at once the meeting ended, and completed_by: "staff" when
+        the office marked it done, "schedule" when its booked time ran out first, null while it goes
+        on (NEXT_STOP.md). destination is the first stop still to visit, and null once every stop is
         done, when the app guides the visitor to a gate. walking_routes lists every walking route an
         administrator recorded (CAMPUS_ROUTES.md): id, office_code, name, start_label, distance_meters, and
         points as [latitude, longitude] pairs from the route's start (usually a gate) to the office; it is
@@ -525,6 +527,29 @@ paths:
               properties:
                 appointment_id: { type: integer, minimum: 1, description: The office stop }
                 step_number: { type: integer, minimum: 1, nullable: true, description: The step they stopped at, counting from 1 }
+      responses:
+        "200": { $ref: "#/components/responses/Success" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /meeting_over.php:
+    post:
+      summary: Remind the office to mark a meeting done that the visitor says is over
+      description: >-
+        "Is your meeting over?" in the app (NEXT_STOP.md): the booked time of a stop has passed, the
+        office has not pressed Mark meeting done, and the visitor has another office to go to. The
+        office's staff are reminded to mark the meeting done. The stop itself does not change; the app
+        guides the visitor on to their next office. A repeat within 10 minutes reminds nobody again
+        (already_told true). data.office_told is false when the office has no active staff account.
+        409 when the stop is not checked in.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [appointment_id]
+              properties:
+                appointment_id: { type: integer, minimum: 1, description: The office stop whose meeting is over }
       responses:
         "200": { $ref: "#/components/responses/Success" }
         "404": { $ref: "#/components/responses/Error" }

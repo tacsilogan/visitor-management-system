@@ -122,4 +122,4 @@ fun CampusStopDto.toDirections() = OfficeDirections(
  * at [leftBuilding]'s office, and where they are going next is not in that same building.
  */
 fun mustLeaveBuilding(leftBuilding: String, nextBuilding: String?): Boolean =
-    leftBuilding.isNotBlank() && !leftBuilding.equals(nextBuilding.orEmpty(), ignoreCase = true)
+    leftBuilding.isNotBlank() && !sameBuilding(leftBuilding, nextBuilding.orEmpty())

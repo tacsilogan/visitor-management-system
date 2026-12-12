@@ -463,6 +463,32 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private val meetingOverReports = mutableMapOf<Long, Job>()
+
+    /**
+     * "Is your meeting over?" Yes (NEXT_STOP.md): reminds the office of stop [stopAppointmentId]
+     * to mark the meeting done. The visitor is guided on at once; without a connection this tries
+     * again like an arrival, and a refusal from the server is final.
+     */
+    fun reportMeetingOver(stopAppointmentId: Long) {
+        if (meetingOverReports[stopAppointmentId]?.isActive == true) return
+        meetingOverReports[stopAppointmentId] = viewModelScope.launch {
+            repeat(ARRIVAL_REPORT_ATTEMPTS) {
+                try {
+                    repository.reportMeetingOver(stopAppointmentId)
+                    return@launch
+                } catch (error: ApiException) {
+                    if (error.statusCode in 400..499) return@launch
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // No connection: try again.
+                }
+                delay(ARRIVAL_RETRY_MILLIS)
+            }
+        }
+    }
+
     /** Gives location consent again; [onConsentGranted] then restarts sharing on the phone. */
     fun resumeSharing(appointmentId: Long, onConsentGranted: () -> Unit) = launchTask(showBusy = false) {
         repository.grantConsent(appointmentId)

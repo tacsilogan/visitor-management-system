@@ -36,6 +36,27 @@ function campus_map_office_details(mysqli $conn): array
     return $details;
 }
 
+/**
+ * Who ended each stop: the account that pressed Mark meeting done (or checked the visitor out),
+ * or null when nobody did, as when its booked time ran out.
+ *
+ * @param int[] $appointmentIds
+ * @return array<int, int|null>
+ */
+function campus_map_ended_by(mysqli $conn, array $appointmentIds): array
+{
+    $ids = array_values(array_filter(array_map("intval", $appointmentIds), fn (int $id): bool => $id > 0));
+    if (!$ids) {
+        return [];
+    }
+    $endedBy = [];
+    $result = $conn->query("SELECT id, completed_by_user_id FROM appointments WHERE id IN (" . implode(",", $ids) . ")");
+    while ($result && ($row = $result->fetch_assoc())) {
+        $endedBy[(int) $row["id"]] = $row["completed_by_user_id"] !== null ? (int) $row["completed_by_user_id"] : null;
+    }
+    return $endedBy;
+}
+
 api_require_method("GET");
 $user = api_require_visitor();
 $appointmentId = max(0, (int) ($_GET["appointment_id"] ?? 0));
@@ -60,13 +81,14 @@ $directions = office_directions_load($conn);
 $visit = visit_for_appointment($conn, $appointmentId);
 $stopRows = $visit ? visit_stops($conn, (int) $visit["id"]) : [$row];
 $arrivals = arrival_lookup($conn, array_column($stopRows, "id"));
+$endedBy = campus_map_ended_by($conn, array_column($stopRows, "id"));
 // Walking routes recorded in Campus Map → Routes (CAMPUS_ROUTES.md). Empty until
 // campus_routes_migration.sql is imported.
 $routes = campus_routes_load($conn);
 // An office with a recorded route but no pin is found where its route ends (its door), so
 // a route alone is enough to guide visitors there.
 $routeEnds = campus_route_ends($routes);
-$place = function (array $stop) use ($pins, $offices, $directions, $arrivals, $routeEnds): array {
+$place = function (array $stop) use ($pins, $offices, $directions, $arrivals, $routeEnds, $endedBy): array {
     $code = (string) $stop["office_code"];
     $pin = $pins[$code] ?? null;
     $point = $pin ? [(float) $pin["latitude"], (float) $pin["longitude"]] : ($routeEnds[$code] ?? null);
@@ -96,6 +118,14 @@ $place = function (array $stop) use ($pins, $offices, $directions, $arrivals, $r
         // Set once the visitor's arrival at this office was confirmed (arrival.php).
         "arrived_at" => $arrival["arrived_at"],
         "arrival_method" => $arrival["arrival_method"],
+        // When the office pressed Mark meeting done, so the app can say so with the next stop.
+        "completed_at" => $stop["completed_at"] ?? null,
+        // Who ended it: "staff" when someone pressed it, "schedule" when its booked time ran out
+        // first (appointment_maintenance.php), null while it goes on. After "schedule" the app asks
+        // the visitor whether the meeting is really over before guiding them on (NEXT_STOP.md).
+        "completed_by" => ($stop["status"] ?? "") === "completed"
+            ? (($endedBy[(int) $stop["id"]] ?? null) !== null ? "staff" : "schedule")
+            : null,
     ];
 };
 

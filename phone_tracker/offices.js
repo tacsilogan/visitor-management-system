@@ -408,6 +408,14 @@
         }) || null;
     }
 
+    /** The visitor's "my meeting is over" (NEXT_STOP.md): the newest one for this appointment. */
+    function meetingOverFor(appointmentId) {
+        return state.notifications.find(function (notification) {
+            return notification.notification_type === "visitor_meeting_over"
+                && Number(notification.appointment_id) === Number(appointmentId);
+        }) || null;
+    }
+
     // ---------- Sheets: the phone's Back button closes them first ----------
 
     const sheets = [];
@@ -774,6 +782,11 @@
         const notes = [];
         if (help) {
             notes.push('<span class="ofc-tnote is-red">' + ICON.alert + "Can't find your office · " + esc(agoText(help.created_at)) + "</span>");
+        }
+        // Still in progress here, but the visitor has said it is over and gone on to their next office.
+        const over = row.status === "checked_in" ? meetingOverFor(row.id) : null;
+        if (over) {
+            notes.push('<span class="ofc-tnote is-amber">' + ICON.clock + "Says the meeting is over · " + esc(agoText(over.created_at)) + "</span>");
         }
         if (group === "here") {
             notes.push('<span class="ofc-tnote is-green">' + ICON.pin + esc(arrivalText(row)) + "</span>");

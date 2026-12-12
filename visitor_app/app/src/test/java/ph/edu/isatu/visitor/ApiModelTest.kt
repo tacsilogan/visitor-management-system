@@ -305,6 +305,21 @@ class ApiModelTest {
         val fromOlderServer = gson.fromJson("""{"appointment_id":5,"label":"Tech Support"}""", ph.edu.isatu.visitor.data.CampusStopDto::class.java)
         assertEquals("", fromOlderServer.building)
         assertEquals(0, fromOlderServer.directionSteps.size)
+        assertEquals(null, fromOlderServer.completedBy)
+    }
+
+    /** Who ended a stop (NEXT_STOP.md): the office, or its booked time running out. */
+    @Test
+    fun aStopSaysWhoEndedIt() {
+        val gson = com.google.gson.GsonBuilder()
+            .setFieldNamingPolicy(com.google.gson.FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES)
+            .create()
+        val stop = gson.fromJson(
+            """{"appointment_id":5,"label":"CCI IT Office","status":"completed","completed_at":"2026-12-12 10:30:00","completed_by":"schedule"}""",
+            ph.edu.isatu.visitor.data.CampusStopDto::class.java,
+        )
+        assertEquals("2026-12-12 10:30:00", stop.completedAt)
+        assertEquals("schedule", stop.completedBy)
     }
 
     /** A reply that still carries the old teacher and student fields reads as a plain office visit. */
