@@ -113,6 +113,8 @@ class WalkwayPlanner(walkways: List<Walkway>) {
     private val segmentCells = HashMap<Long, MutableList<Int>>()
     /** The office each walkway leads to. */
     private val walkwayOffice: List<String>
+    /** Each walkway's first node: an office's route starts at a gate (blockedNodes). */
+    private val walkwayFirst: IntArray
 
     /** True when no walkway was recorded, so there is nothing to guide along. */
     val isEmpty: Boolean
@@ -201,6 +203,7 @@ class WalkwayPlanner(walkways: List<Walkway>) {
         xs = nodeX.toDoubleArray()
         ys = nodeY.toDoubleArray()
         walkwayOf = nodeWalkway.toIntArray()
+        walkwayFirst = walkwayNodes.map { it.first }.toIntArray()
         segmentFrom = fromList.toIntArray()
         segmentTo = toList.toIntArray()
         isEmpty = segmentFrom.isEmpty()
@@ -286,7 +289,9 @@ class WalkwayPlanner(walkways: List<Walkway>) {
      * then points straight at the target). Passing the [previous] path keeps the route steady
      * when two ways are about as long; [targetOffice] (an office code) makes the path arrive
      * along that office's own routes when it has any. [avoid]: gates the walk must not pass
-     * through (GateRules.gatesToAvoid): no walkway point within [AVOID_GATE_METERS] of them.
+     * through (GateRules.gatesToAvoid): the office routes that start at them are closed within
+     * [AVOID_GATE_METERS] of them (blockedNodes). [gates]: every gate of the campus, which tells
+     * the routes from a gate to avoid and from the gate beside it apart.
      */
     fun plan(
         from: GeoPoint,
@@ -294,6 +299,7 @@ class WalkwayPlanner(walkways: List<Walkway>) {
         previous: WalkingPath? = null,
         targetOffice: String? = null,
         avoid: List<GeoPoint> = emptyList(),
+        gates: List<GeoPoint> = emptyList(),
     ): WalkingPath? {
         if (isEmpty) return null
         val px = toX(from.longitude)
@@ -307,7 +313,7 @@ class WalkwayPlanner(walkways: List<Walkway>) {
         val ownRoutes = if (targetOffice.isNullOrBlank()) emptyList() else exitCandidates.filter { walkwayOffice[walkwayOf[it.from]] == targetOffice }
         val exits = nearestWalkways(ownRoutes.ifEmpty { exitCandidates })
         if (entries.isEmpty() || exits.isEmpty()) return null
-        val blocked = blockedNodes(avoid, px, py, tx, ty)
+        val blocked = blockedNodes(avoid, gates, px, py, tx, ty)
 
         // Every node starts at the cost of walking onto the walkway and along it to that node.
         val best = DoubleArray(xs.size) { Double.MAX_VALUE }
@@ -442,17 +448,49 @@ class WalkwayPlanner(walkways: List<Walkway>) {
     }
 
     /**
-     * The walkway points within [AVOID_GATE_METERS] of the gates in [avoid], or null when none
-     * is. A zone around the visitor or the target shrinks to leave them outside it, so a visitor
-     * standing at such a gate can still walk away from it (campus_trip.js does the same).
+     * The gate each walkway starts at, as an index into [gates] (x to y), or [NONE]: the nearest
+     * gate within [GATE_START_METERS] of an office's route's first point. A crossing (no office)
+     * starts at none: it runs outside, between the gates.
      */
-    private fun blockedNodes(avoid: List<GeoPoint>, px: Double, py: Double, tx: Double, ty: Double): BooleanArray? {
+    private fun gateStarts(gates: List<Pair<Double, Double>>): IntArray = IntArray(walkwayFirst.size) { walkway ->
+        if (walkwayOffice[walkway].isBlank()) return@IntArray NONE
+        val first = walkwayFirst[walkway]
+        var best = NONE
+        var bestDistance = GATE_START_METERS
+        gates.forEachIndexed { index, (x, y) ->
+            val away = hypot(x - xs[first], y - ys[first])
+            if (away <= bestDistance) {
+                best = index
+                bestDistance = away
+            }
+        }
+        best
+    }
+
+    /**
+     * The walkway points a walk must keep off to stay out of the gates in [avoid], or null when
+     * there are none: on the office routes that start at such a gate (gateStarts), the points
+     * within [AVOID_GATE_METERS] of it. Only those, the way in or out through the gate: the
+     * crossings stay open, so a visitor may walk the sidewalk in front of a way out only to the
+     * way in beside it. [gates]: every gate, so a route from the gate beside one to avoid keeps its
+     * own gate. A zone around the visitor or the target shrinks to leave them outside it, so a
+     * visitor standing at such a gate can still walk away from it (campus_trip.js does the same).
+     */
+    private fun blockedNodes(avoid: List<GeoPoint>, gates: List<GeoPoint>, px: Double, py: Double, tx: Double, ty: Double): BooleanArray? {
         if (avoid.isEmpty()) return null
+        // Every gate, then any gate to avoid that isn't among them.
+        val known = gates.map { toX(it.longitude) to toY(it.latitude) }.toMutableList()
+        val avoided = avoid.map { gate ->
+            val x = toX(gate.longitude)
+            val y = toY(gate.latitude)
+            known.indexOfFirst { (kx, ky) -> hypot(kx - x, ky - y) < SAME_GATE_METERS }.takeIf { it != NONE }
+                ?: known.size.also { known += x to y }
+        }
+        val starts = gateStarts(known)
         val blocked = BooleanArray(xs.size)
         var any = false
-        for (gate in avoid) {
-            val zx = toX(gate.longitude)
-            val zy = toY(gate.latitude)
+        for (gateIndex in avoided) {
+            val (zx, zy) = known[gateIndex]
             var radius = AVOID_GATE_METERS
             for ((x, y) in listOf(px to py, tx to ty)) {
                 val away = hypot(x - zx, y - zy)
@@ -460,7 +498,7 @@ class WalkwayPlanner(walkways: List<Walkway>) {
             }
             if (radius <= 0.0) continue
             for (node in xs.indices) {
-                if (hypot(xs[node] - zx, ys[node] - zy) < radius) {
+                if (starts[walkwayOf[node]] == gateIndex && hypot(xs[node] - zx, ys[node] - zy) < radius) {
                     blocked[node] = true
                     any = true
                 }
@@ -680,10 +718,14 @@ class WalkwayPlanner(walkways: List<Walkway>) {
         const val TURN_WINDOW_METERS = 8.0
         const val TURN_MIN_LEG_METERS = 2.5
         const val TURN_MERGE_METERS = 8.0
-        /** A gate the visitor must not use (GATE_TYPES.md): no walkway point this close to it. */
+        /** A gate the visitor must not use (GATE_TYPES.md): the office routes from it are closed this close to it. */
         const val AVOID_GATE_METERS = 12.0
         /** A visitor (or target) already that close to such a gate may still leave (reach) it. */
         const val AVOID_MARGIN_METERS = 2.0
+        /** An office's route starts at the nearest gate within this (the Campus map's own limit, campus_trip.js). */
+        const val GATE_START_METERS = 40.0
+        /** A gate to avoid this close to a known gate is that gate. */
+        private const val SAME_GATE_METERS = 0.5
         private const val PARALLEL_COSINE = 0.85
         private const val PARALLEL_EPSILON = 1e-9
         private const val MIN_STEP_METERS = 0.3

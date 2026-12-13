@@ -54,9 +54,22 @@ A Let through means the visitor is between the sites until the next gate. When n
 there is no rule. `gate_pass_where()` works this out. `api/v1/campus_map.php` sends the result as
 `current_site` and `between_sites`.
 
-The planner keeps the walk away from a gate to avoid: no walkway point within 12 m of it. That
-zone shrinks to leave the visitor or the target outside it, so a visitor standing at the gate can
-still walk away. When there is no way around, the planner uses the shortest way anyway.
+The planner keeps the walk from going through a gate to avoid. It closes the office routes that
+start at that gate, within 12 m of it. An office's route starts at the nearest gate within 40 m of
+its first point. Crossings stay open: they run outside, between the gates. So when a site's way in
+and way out only stand a few meters apart on one sidewalk (the live Old Site: about 7 m), a visitor
+coming in may walk past the way out to the way in, and one leaving goes out by the way out. Until
+2026-12-14 the planner closed every walkway within 12 m of the gate instead; there, that also closed
+the gate beside it, so no way was left and Try a trip warned "The only way goes through…".
+
+The closed stretch shrinks to leave the visitor or the target outside it, so a visitor standing at
+the gate can still walk away. When there is no way around, the planner uses the shortest way
+anyway. Try a trip names only the gates the walk goes through, not one it only passes in front of,
+and "Your way" in the app names the way in or out of a site, when the walk passes one.
+
+Record each office's route from a gate of its own site. A route from the New Site Gate that walks
+into the Old Site through its way out isn't closed: record that office's route from the Old Site's
+way in, and a crossing between the gates.
 
 The rules are the same in three places. Change them together:
 
@@ -66,7 +79,8 @@ The rules are the same in three places. Change them together:
 | Admin (Try a trip) | `gatesToAvoid` in `campus_trip.js` | `campus_trip.js` |
 | App | `GateRules.kt` | `WalkwayPlanner.kt` |
 
-`GateRulesTest` checks that the app plans the same lengths as Try a trip.
+`GateRulesTest` checks that the app plans the same lengths as Try a trip, on a test campus with
+the gates far apart and on one like the live Old Site, with them side by side.
 
 ## Scan pass (Security)
 

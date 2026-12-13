@@ -37,10 +37,22 @@
     const DUPLICATE_METERS = 0.3;
     const CELL_METERS = 20;
     const METERS_PER_DEGREE = 111194.93;
-    /** A way the visitor must not use (GATE_TYPES.md): no walkway point this close to the gate. */
+    /**
+     * A way the visitor must not use (GATE_TYPES.md): the office routes that start at it are
+     * closed this close to the gate. Only those, the way in or out through the gate: the
+     * crossings stay open, so a visitor may walk the sidewalk in front of a way out only to the
+     * way in beside it.
+     */
     const AVOID_GATE_METERS = 12;
     /** A visitor (or target) already that close to such a gate may still leave it (reach it): the zone shrinks to this short of them. */
     const AVOID_MARGIN_METERS = 2;
+    /**
+     * An office's route starts at the nearest gate within this (the Campus map's own limit for a
+     * route starting at a gate).
+     */
+    const GATE_START_METERS = 40;
+    /** An avoided gate this close to a known gate is that gate. */
+    const SAME_GATE_METERS = 0.5;
 
     /** A small binary heap of [cost, node], cheapest first. */
     function Heap() {
@@ -481,20 +493,62 @@
     };
 
     /**
-     * The walkway points within AVOID_GATE_METERS of the gates in `avoid` ([{latitude, longitude}]),
-     * or null when none is. A zone around the visitor or the target shrinks to leave them outside it.
+     * The gate each walkway starts at, as an index into `gates` ([x, y]), or -1: the nearest gate
+     * within GATE_START_METERS of an office's route's first point. A crossing (no office) starts
+     * at none: it runs outside, between the gates.
      */
-    WalkwayNetwork.prototype.blockedNodes = function (avoid, px, py, tx, ty) {
+    WalkwayNetwork.prototype.gateStarts = function (gates) {
+        const xs = this.xs;
+        const ys = this.ys;
+        return this.walkwayNodes.map(function (range, walkway) {
+            if (!this.routes[walkway].office_code) {
+                return -1;
+            }
+            let best = -1;
+            let bestDistance = GATE_START_METERS;
+            gates.forEach(function (gate, index) {
+                const away = Math.hypot(gate[0] - xs[range[0]], gate[1] - ys[range[0]]);
+                if (away <= bestDistance) {
+                    best = index;
+                    bestDistance = away;
+                }
+            });
+            return best;
+        }, this);
+    };
+
+    /**
+     * The walkway points a walk must keep off to stay out of the gates in `avoid`
+     * ([{latitude, longitude}]), or null when there are none: on the office routes that start at
+     * such a gate (gateStarts), the points within AVOID_GATE_METERS of it. `gates`: every gate of
+     * the campus, so a route from the gate beside one to avoid keeps its own gate. A zone around
+     * the visitor or the target shrinks to leave them outside it.
+     */
+    WalkwayNetwork.prototype.blockedNodes = function (avoid, gates, px, py, tx, ty) {
         if (!avoid || !avoid.length) {
             return null;
         }
         const xs = this.xs;
         const ys = this.ys;
+        const xy = function (gate) { return [this.toX(Number(gate.longitude)), this.toY(Number(gate.latitude))]; }.bind(this);
+        // Every gate, then any gate to avoid that isn't among them.
+        const known = (gates || []).map(xy);
+        const avoided = avoid.map(function (gate) {
+            const point = xy(gate);
+            const index = known.findIndex(function (other) { return Math.hypot(other[0] - point[0], other[1] - point[1]) < SAME_GATE_METERS; });
+            if (index !== -1) {
+                return index;
+            }
+            known.push(point);
+            return known.length - 1;
+        });
+        const starts = this.gateStarts(known);
+        const walkwayOf = this.walkwayOf;
         const blocked = new Uint8Array(xs.length);
         let any = false;
-        avoid.forEach(function (gate) {
-            const zx = this.toX(Number(gate.longitude));
-            const zy = this.toY(Number(gate.latitude));
+        avoided.forEach(function (gateIndex) {
+            const zx = known[gateIndex][0];
+            const zy = known[gateIndex][1];
             let radius = AVOID_GATE_METERS;
             [[px, py], [tx, ty]].forEach(function (point) {
                 const away = Math.hypot(point[0] - zx, point[1] - zy);
@@ -506,12 +560,12 @@
                 return;
             }
             for (let node = 0; node < xs.length; node++) {
-                if (Math.hypot(xs[node] - zx, ys[node] - zy) < radius) {
+                if (starts[walkwayOf[node]] === gateIndex && Math.hypot(xs[node] - zx, ys[node] - zy) < radius) {
                     blocked[node] = 1;
                     any = true;
                 }
             }
-        }, this);
+        });
         return any ? blocked : null;
     };
 
@@ -519,9 +573,10 @@
      * The shortest walk from `from` to `to` along the walkways, as the app plans it, or null when
      * no walkway passes within JOIN_MAX_METERS of `from` or FINISH_MAX_METERS of `to`, or the
      * walkways there are not joined. `targetOffice` makes the path arrive along that office's own
-     * routes when it has any. `avoid`: gates the walk must not pass through (gatesToAvoid()).
+     * routes when it has any. `avoid`: gates the walk must not pass through (gatesToAvoid());
+     * `gates`: every gate of the campus, which tells the walkways that go through them apart.
      */
-    WalkwayNetwork.prototype.plan = function (from, to, targetOffice, avoid) {
+    WalkwayNetwork.prototype.plan = function (from, to, targetOffice, avoid, gates) {
         if (this.isEmpty) {
             return null;
         }
@@ -536,7 +591,7 @@
         if (!entries.length || !exits.length) {
             return null;
         }
-        const blocked = this.blockedNodes(avoid, px, py, tx, ty);
+        const blocked = this.blockedNodes(avoid, gates, px, py, tx, ty);
 
         const best = new Float64Array(xs.length).fill(Infinity);
         const cameFrom = new Int32Array(xs.length).fill(-1);
@@ -951,16 +1006,22 @@
         const leaving = to.kind === "gate";
         const avoid = window.CampusWalkways.gatesToAvoid(S.gates, siteOf(from), false, leaving ? "" : siteOf(to), leaving);
         const office = to.kind === "office" ? to.code : null;
-        let plan = net.plan(from.point, to.point, office, avoid);
+        let plan = net.plan(from.point, to.point, office, avoid, S.gates);
         const free = avoid.length ? net.plan(from.point, to.point, office) : plan;
+        // Gates the walk only passes in front of (a sidewalk past the way out only, to the way in
+        // beside it) aren't named as passed: the walk doesn't go through them.
+        let named = S.gates;
         if (!plan && free) {
             // No way around it: the app falls back to this way, through the gate it should avoid.
             plan = free;
             result.forced = gatesPassed(free, avoid);
-        } else if (plan && free && free !== plan && free.lengthMeters + 1 < plan.lengthMeters) {
-            const skipped = gatesPassed(free, avoid);
-            if (skipped.length) {
-                result.skipped = { gates: skipped, meters: plan.lengthMeters - free.lengthMeters };
+        } else if (plan && avoid.length) {
+            named = S.gates.filter(function (gate) { return avoid.indexOf(gate) === -1; });
+            if (free && free !== plan && free.lengthMeters + 1 < plan.lengthMeters) {
+                const skipped = gatesPassed(free, avoid);
+                if (skipped.length) {
+                    result.skipped = { gates: skipped, meters: plan.lengthMeters - free.lengthMeters };
+                }
             }
         }
         if (to.kind === "gate" && to.gate.use === "in") {
@@ -970,7 +1031,7 @@
         }
         if (plan) {
             result.plan = plan;
-            result.gates = gatesPassed(plan, S.gates).map(function (gate) {
+            result.gates = gatesPassed(plan, named).map(function (gate) {
                 return gate.name + (useText(gate) ? " (" + useText(gate) + ")" : "");
             });
             return;

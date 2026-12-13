@@ -458,6 +458,8 @@ fun TrackingMapScreen(
         }
     }
     val avoidPoints = remember(avoidGates) { avoidGates.map { it.point() } }
+    // Every gate: the planner tells the routes from a gate to avoid and from the gate beside it apart.
+    val gatePoints = remember(gates) { gates.map { it.point() } }
     var lockedAvoid by remember { mutableStateOf<List<GeoPoint>>(emptyList()) }
     // Gates to avoid the walk was planned from beside: the planner lets it leave by them (a visitor
     // checked in at a way in only, whose office is at the other site, goes back out the way they
@@ -492,7 +494,7 @@ fun TrackingMapScreen(
         var plan: WalkingPath? = null
         if (locked == null && here != null && goal != null) {
             // Around the gates to avoid; through them only when there's no other way.
-            plan = planner.plan(here.point, goal, walkingPath, target?.officeCode, avoidPoints)
+            plan = planner.plan(here.point, goal, walkingPath, target?.officeCode, avoidPoints, gatePoints)
                 ?: if (avoidPoints.isEmpty()) null else planner.plan(here.point, goal, walkingPath, target?.officeCode)
             locked = LockedRoute.of(plan, planner, routeLineSettings.snapMeters, routeLineSettings.weakGpsMeters)
             lockedAvoid = avoidPoints
@@ -650,7 +652,7 @@ fun TrackingMapScreen(
         val plan = if (avoid.isEmpty() || shortest == null || from == null || to == null) {
             shortest
         } else {
-            planner.plan(from, to, null, next.officeCode, avoid.map { it.point() }) ?: shortest
+            planner.plan(from, to, null, next.officeCode, avoid.map { it.point() }, gates.map { it.point() }) ?: shortest
         }
         val skipped = if (plan != null && plan !== shortest && shortest != null) gatesOnPath(shortest.points, avoid) else emptyList()
         val otherSite = next.site.trim().takeIf {

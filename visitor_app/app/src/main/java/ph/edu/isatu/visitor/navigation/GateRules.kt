@@ -139,8 +139,11 @@ data class WayStep(val kind: WayStepKind, val title: String, val detail: String,
 fun yourWay(passed: List<GateOnPath>, from: VisitorSite, toSite: String, office: String, building: String): List<WayStep> {
     if (toSite.isBlank()) return emptyList()
     if (!from.between && (from.site.isBlank() || sameSite(from.site, toSite))) return emptyList()
-    val out = if (from.between) null else passed.firstOrNull { sameSite(it.gate.site, from.site) }
-    val inAt = passed.firstOrNull { sameSite(it.gate.site, toSite) && (out == null || it.alongMeters >= out.alongMeters) }
+    // A walk can pass close to a gate it doesn't go through: the sidewalk in front of a way out
+    // only, to the way in beside it. So the gate named is one meant for the step, when one is passed.
+    fun pick(list: List<GateOnPath>, wrongUse: String) = list.firstOrNull { it.gate.use != wrongUse } ?: list.firstOrNull()
+    val out = if (from.between) null else pick(passed.filter { sameSite(it.gate.site, from.site) }, GATE_WAY_IN_ONLY)
+    val inAt = pick(passed.filter { sameSite(it.gate.site, toSite) && (out == null || it.alongMeters >= out.alongMeters) }, GATE_WAY_OUT_ONLY)
     if (out == null && inAt == null) return emptyList()
     return buildList {
         out?.let {
