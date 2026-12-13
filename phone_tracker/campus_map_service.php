@@ -19,7 +19,14 @@ const CAMPUS_PLACES_TABLE_SQL = "CREATE TABLE IF NOT EXISTS `campus_places` (
 const CAMPUS_EDGE_TOLERANCE_METERS = 40;
 /** A route starting this close to a gate pin starts at that gate. */
 const CAMPUS_ROUTE_START_GATE_METERS = 25;
+/** A crossing between two gates must start and end this close to its gates (GATE_TYPES.md). */
+const CAMPUS_CROSSING_GATE_METERS = 40;
 const CAMPUS_ROUTES_MIGRATION_MESSAGE = "Database update required: import phone_tracker/campus_routes_migration.sql into phone_tracker.";
+const CAMPUS_GATE_TYPES_MIGRATION_MESSAGE = "Database update required: import phone_tracker/gate_types_migration.sql into phone_tracker.";
+/** What a gate is for (GATE_TYPES.md): both ways, a way in only, or a way out only. */
+const CAMPUS_GATE_USES = ["both", "in", "out"];
+/** A site name ("Old Site") is at most this long. */
+const CAMPUS_SITE_MAX_LENGTH = 60;
 
 function campus_map_ensure_table(mysqli $conn): bool
 {
@@ -46,19 +53,67 @@ function campus_routes_schema_ready(mysqli $conn): bool
 }
 
 /**
+ * True once gate_types_migration.sql is imported (GATE_TYPES.md): gate types and sites, the
+ * office sites, crossings between gates, and the gate passes Security records.
+ */
+function campus_gate_types_ready(mysqli $conn): bool
+{
+    static $ready = null;
+    if ($ready !== null) {
+        return $ready;
+    }
+    try {
+        $ready = (bool) $conn->query("SELECT gate_use, site FROM campus_places LIMIT 0")
+            && (bool) $conn->query("SELECT office_code, site FROM campus_office_sites LIMIT 0")
+            && (bool) $conn->query("SELECT end_label FROM campus_routes LIMIT 0")
+            && (bool) $conn->query("SELECT id FROM gate_passes LIMIT 0");
+    } catch (Throwable) {
+        $ready = false;
+    }
+    return $ready;
+}
+
+/** A gate's use as stored: both, in or out (anything else counts as both). */
+function campus_gate_use($value): string
+{
+    $use = strtolower(trim((string) $value));
+    return in_array($use, CAMPUS_GATE_USES, true) ? $use : "both";
+}
+
+/** A site name, trimmed and with its inner spaces collapsed ("" when not set). */
+function campus_clean_site($value): string
+{
+    return trim((string) preg_replace("/\\s+/u", " ", (string) $value));
+}
+
+/** Whether two site names are the same site (case is ignored). Two empty names are not. */
+function campus_same_site(string $a, string $b): bool
+{
+    return $a !== "" && $b !== "" && mb_strtolower($a) === mb_strtolower($b);
+}
+
+/** Whether visitors may go out ("out") or come in ("in") through a gate of this use. */
+function campus_gate_allows(string $use, string $direction): bool
+{
+    return $use === "both" || $use === $direction;
+}
+
+/**
  * @return array{configured: bool, boundary: array<int, array{0: float, 1: float}>,
  *               gates: array<int, array<string, mixed>>, offices: array<int, array<string, mixed>>,
- *               updated_at: ?string}
+ *               office_sites: array<string, string>, sites: string[], updated_at: ?string}
  */
 function campus_map_load(mysqli $conn): array
 {
-    $campus = ["configured" => false, "boundary" => [], "gates" => [], "offices" => [], "updated_at" => null];
+    $campus = ["configured" => false, "boundary" => [], "gates" => [], "offices" => [], "office_sites" => [], "sites" => [], "updated_at" => null];
     $exists = $conn->query("SHOW TABLES LIKE 'campus_places'");
     if (!$exists || $exists->num_rows === 0) {
         return $campus;
     }
 
     $placement = campus_routes_schema_ready($conn) ? ", accuracy_meters, placed_by" : ", NULL AS accuracy_meters, 'map' AS placed_by";
+    $gateTypes = campus_gate_types_ready($conn);
+    $placement .= $gateTypes ? ", gate_use, site" : ", 'both' AS gate_use, '' AS site";
     $result = $conn->query(
         "SELECT place_type, office_code, name, latitude, longitude, updated_at{$placement}
          FROM campus_places
@@ -85,6 +140,9 @@ function campus_map_load(mysqli $conn): array
                 "longitude" => $longitude,
                 "accuracy_meters" => $accuracy,
                 "placed_by" => $placedBy,
+                // GATE_TYPES.md: both, in (a way in only) or out (a way out only), and its site.
+                "use" => campus_gate_use($row["gate_use"]),
+                "site" => campus_clean_site($row["site"]),
             ];
         } else {
             $code = (string) $row["office_code"];
@@ -99,7 +157,45 @@ function campus_map_load(mysqli $conn): array
         }
     }
     $campus["configured"] = count($campus["boundary"]) >= 3;
+    // Whether gate types and sites can be saved (the Campus map editor hides them until then).
+    $campus["gates_have_types"] = $gateTypes;
+    if ($gateTypes) {
+        $sites = $conn->query("SELECT office_code, site FROM campus_office_sites ORDER BY office_code");
+        while ($sites && ($row = $sites->fetch_assoc())) {
+            $site = campus_clean_site($row["site"]);
+            if ($site !== "") {
+                $campus["office_sites"][(string) $row["office_code"]] = $site;
+            }
+        }
+    }
+    // The sites the gates name, in the order the gates were placed: what an office can be on.
+    foreach ($campus["gates"] as $gate) {
+        if ($gate["site"] !== "" && !in_array(mb_strtolower($gate["site"]), array_map("mb_strtolower", $campus["sites"]), true)) {
+            $campus["sites"][] = $gate["site"];
+        }
+    }
     return $campus;
+}
+
+/** The site an office is on (campus_office_sites), or "" when not set. */
+function campus_office_site(array $campus, string $officeCode): string
+{
+    return (string) ($campus["office_sites"][$officeCode] ?? "");
+}
+
+/** A gate pin by name (case is ignored), or null. */
+function campus_find_gate(array $campus, string $name): ?array
+{
+    $name = mb_strtolower(trim($name));
+    if ($name === "") {
+        return null;
+    }
+    foreach ($campus["gates"] as $gate) {
+        if (mb_strtolower((string) $gate["name"]) === $name) {
+            return $gate;
+        }
+    }
+    return null;
 }
 
 function campus_distance_meters(float $lat1, float $lng1, float $lat2, float $lng2): float
@@ -194,6 +290,10 @@ function campus_route_ends(array $routes): array
             continue;
         }
         $code = (string) $route["office_code"];
+        if ($code === "") {
+            // A crossing between two gates ends at a gate, not at an office's door.
+            continue;
+        }
         $when = (string) ($route["updated_at"] ?? "");
         if (!isset($ends[$code]) || strcmp($when, $savedAt[$code]) > 0) {
             $last = $points[count($points) - 1];
@@ -254,7 +354,8 @@ function campus_routes_load(mysqli $conn, ?int $routeId = null): array
     if (!campus_routes_schema_ready($conn)) {
         return [];
     }
-    $sql = "SELECT r.id, r.office_code, r.name, r.start_label, r.method, r.points_json, r.point_count,
+    $endLabel = campus_gate_types_ready($conn) ? "r.end_label" : "'' AS end_label";
+    $sql = "SELECT r.id, r.office_code, r.name, r.start_label, {$endLabel}, r.method, r.points_json, r.point_count,
                    r.distance_meters, r.duration_seconds, r.average_accuracy_meters, r.created_at, r.updated_at,
                    c.first_name AS created_first, c.last_name AS created_last, c.display_name AS created_display, c.username AS created_username,
                    u.first_name AS updated_first, u.last_name AS updated_last, u.display_name AS updated_display, u.username AS updated_username
@@ -268,17 +369,22 @@ function campus_routes_load(mysqli $conn, ?int $routeId = null): array
         $result = $stmt->get_result();
         $stmt->close();
     } else {
-        $result = $conn->query($sql . " ORDER BY r.office_code ASC, r.id ASC");
+        // Offices' routes by office, then the crossings between gates.
+        $result = $conn->query($sql . " ORDER BY r.office_code IS NULL, r.office_code ASC, r.id ASC");
     }
     $routes = [];
     while ($row = $result->fetch_assoc()) {
         $points = json_decode((string) $row["points_json"], true);
+        $officeCode = (string) ($row["office_code"] ?? "");
         $routes[] = [
             "id" => (int) $row["id"],
-            "office_code" => (string) $row["office_code"],
-            "office_label" => appointment_office_label((string) $row["office_code"]),
+            // "" for a crossing between two gates (GATE_TYPES.md).
+            "office_code" => $officeCode,
+            "office_label" => $officeCode === "" ? "" : appointment_office_label($officeCode),
+            "kind" => $officeCode === "" ? "crossing" : "office",
             "name" => (string) $row["name"],
             "start_label" => (string) $row["start_label"],
+            "end_label" => (string) $row["end_label"],
             "method" => $row["method"] === "drawn" ? "drawn" : "walked",
             "points" => is_array($points) ? $points : [],
             "point_count" => (int) $row["point_count"],

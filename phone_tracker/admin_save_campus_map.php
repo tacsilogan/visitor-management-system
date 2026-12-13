@@ -85,7 +85,12 @@ foreach ($gatesInput as $gate) {
     }
     $gateNames[mb_strtolower($name)] = true;
     $point = campus_read_point($gate["latitude"] ?? null, $gate["longitude"] ?? null, $name);
-    $gates[] = ["name" => $name, "point" => $point, "placement" => campus_read_placement($gate)];
+    // What the gate is for and which site it's on (GATE_TYPES.md).
+    $site = campus_clean_site($gate["site"] ?? "");
+    if (mb_strlen($site) > CAMPUS_SITE_MAX_LENGTH) {
+        campus_fail("A site name can have at most " . CAMPUS_SITE_MAX_LENGTH . " characters (" . $name . ").");
+    }
+    $gates[] = ["name" => $name, "point" => $point, "placement" => campus_read_placement($gate), "use" => campus_gate_use($gate["use"] ?? "both"), "site" => $site];
 }
 
 $officeMap = appointment_office_map();
@@ -101,6 +106,30 @@ foreach ($officesInput as $office) {
     }
     $offices[$code] = campus_read_point($office["latitude"] ?? null, $office["longitude"] ?? null, $officeMap[$code]);
     $officePlacement[$code] = campus_read_placement($office);
+}
+
+// Which site each office is on: one of the gates' sites (GATE_TYPES.md).
+$gateSites = [];
+foreach ($gates as $gate) {
+    if ($gate["site"] !== "") {
+        $gateSites[mb_strtolower($gate["site"])] = $gate["site"];
+    }
+}
+$officeSites = [];
+$officeSitesInput = isset($input["office_sites"]) && is_array($input["office_sites"]) ? $input["office_sites"] : [];
+foreach ($officeSitesInput as $code => $site) {
+    $code = strtoupper(trim((string) $code));
+    $site = campus_clean_site($site);
+    if ($site === "") {
+        continue;
+    }
+    if (!isset($officeMap[$code])) {
+        campus_fail("Unknown office in office sites.");
+    }
+    if (!isset($gateSites[mb_strtolower($site)])) {
+        campus_fail($officeMap[$code] . " is on “" . $site . "”, but no gate is on that site. Give a gate that site first, or choose another site for the office.");
+    }
+    $officeSites[$code] = $gateSites[mb_strtolower($site)];
 }
 
 foreach ($gates as $gate) {
@@ -123,6 +152,11 @@ if (!campus_map_ensure_table($conn)) {
 $userId = (int) $_SESSION["user_id"];
 // Databases without campus_routes_migration.sql keep saving pins without their placement.
 $hasPlacement = campus_routes_schema_ready($conn);
+// Without gate_types_migration.sql, gates are saved without their use and site.
+$hasGateTypes = campus_gate_types_ready($conn);
+if (!$hasGateTypes && ($officeSites || array_filter($gates, fn (array $gate): bool => $gate["use"] !== "both" || $gate["site"] !== ""))) {
+    campus_fail(CAMPUS_GATE_TYPES_MIGRATION_MESSAGE);
+}
 $conn->begin_transaction();
 try {
     $conn->query("DELETE FROM campus_places");
@@ -154,6 +188,21 @@ try {
         $insert("office", $code, $officeMap[$code], $point, $order++, $officePlacement[$code]);
     }
     $stmt->close();
+    if ($hasGateTypes) {
+        $typed = $conn->prepare("UPDATE campus_places SET gate_use = ?, site = ? WHERE place_type = 'gate' AND name = ?");
+        foreach ($gates as $gate) {
+            $typed->bind_param("sss", $gate["use"], $gate["site"], $gate["name"]);
+            $typed->execute();
+        }
+        $typed->close();
+        $conn->query("DELETE FROM campus_office_sites");
+        $siteStmt = $conn->prepare("INSERT INTO campus_office_sites (office_code, site, updated_by_user_id) VALUES (?, ?, ?)");
+        foreach ($officeSites as $code => $site) {
+            $siteStmt->bind_param("ssi", $code, $site, $userId);
+            $siteStmt->execute();
+        }
+        $siteStmt->close();
+    }
     $conn->commit();
 } catch (Throwable $error) {
     $conn->rollback();
@@ -169,6 +218,8 @@ auth_audit($conn, $userId, "campus.map_saved", "campus_map", "campus", [
     "gates" => count($gates),
     "offices" => count($offices),
     "gps_pins" => $gpsPins,
+    "one_way_gates" => count(array_filter($gates, fn (array $gate): bool => $gate["use"] !== "both")),
+    "office_sites" => count($officeSites),
 ]);
 
 $campus = campus_map_load($conn);

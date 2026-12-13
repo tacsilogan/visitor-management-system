@@ -13,6 +13,7 @@ require_once __DIR__ . "/arrival_service.php";
 require_once __DIR__ . "/personnel.php";
 require_once __DIR__ . "/gate_service.php";
 require_once __DIR__ . "/visit_people_service.php";
+require_once __DIR__ . "/gate_pass_service.php";
 
 // A position older than these is shown as stale / offline.
 const MONITOR_LIVE_SECONDS = 45;
@@ -248,9 +249,12 @@ function monitor_finish_entries(mysqli $conn, array $entries, bool $withPosition
     }
 
     $campus = presence_campus($conn);
+    // Where the guards let them in, through or out (GATE_TYPES.md).
+    $gatePasses = gate_pass_lists($conn, $trackingIds);
     $finished = [];
     foreach ($entries as $entry) {
         $id = (int) $entry["id"];
+        $entry["gate_passes"] = $gatePasses[$id] ?? [];
         $row = $presence[$id] ?? null;
         $onCampus = $entry["status"] === "checked_in";
         $entry["checked_in_by"] = $entry["checked_in_by_user_id"] ? ($names[$entry["checked_in_by_user_id"]] ?? null) : null;
@@ -599,8 +603,10 @@ function gate_checkout_preview(array $visitor): array
 /**
  * Scanner response for a pass whose visitor is on campus: a repeated scan right after
  * check-in (never a check-out), or the second scan, which offers a one-tap check-out.
+ * With the gate the guard stands at (GATE_TYPES.md), a visitor on their way to a stop at
+ * the other site is let through or let in instead (gate_pass_decide()).
  */
-function gate_scan_on_campus(mysqli $conn, int $appointmentId, array $details): array
+function gate_scan_on_campus(mysqli $conn, int $appointmentId, array $details, ?array $gate = null): array
 {
     $visitor = monitor_visitor($conn, $appointmentId);
     if (!$visitor || $visitor["status"] !== "checked_in") {
@@ -617,17 +623,44 @@ function gate_scan_on_campus(mysqli $conn, int $appointmentId, array $details): 
             "message" => "Checked in " . gate_duration_text($since) . " ago. Scan this pass again when the visitor leaves to check them out.",
         ]);
     }
+    $checkout = gate_checkout_preview($visitor) + [
+        // Everyone still with the visitor leaves with them (GROUP_VISITS.md).
+        "people" => array_values(array_filter(
+            visit_people_payloads(visit_people_list($conn, visit_people_pass_for_row($visitor))),
+            fn (array $person): bool => $person["gate_status"] === "in" && $person["left_at"] === null
+        )),
+        "gate_passes" => gate_pass_list($conn, (int) $visitor["id"]),
+    ];
+    $decision = $gate !== null ? gate_pass_decide($conn, $gate, $visitor) : null;
+    if ($decision !== null && $decision["kind"] === "already_passed") {
+        $pass = $decision["pass"];
+        $ago = max(0, time() - strtotime($pass["at"]));
+        return array_merge($details, [
+            "success" => true,
+            "action" => "already_passed",
+            "gate_pass" => $pass,
+            "message" => ($pass["action"] === "let_in" ? "Let in" : "Let through") . " here " . gate_duration_text($ago)
+                . " ago. Their visit goes on. Scan the pass again later to check them out.",
+        ]);
+    }
+    if ($decision !== null) {
+        return array_merge($details, [
+            "success" => true,
+            "action" => "pass_ready",
+            "checked_in_at" => $visitor["checked_in_at"],
+            "pass" => $decision,
+            // "Check out instead", when they are leaving for good.
+            "checkout" => $checkout,
+            "message" => $decision["kind"] === "let_in"
+                ? "This visitor is coming in for their next stop. Confirm to let them in."
+                : "This visitor is going to their next stop at the other site. Confirm to let them through.",
+        ]);
+    }
     return array_merge($details, [
         "success" => true,
         "action" => "checkout_ready",
         "checked_in_at" => $visitor["checked_in_at"],
-        "checkout" => gate_checkout_preview($visitor) + [
-            // Everyone still with the visitor leaves with them (GROUP_VISITS.md).
-            "people" => array_values(array_filter(
-                visit_people_payloads(visit_people_list($conn, visit_people_pass_for_row($visitor))),
-                fn (array $person): bool => $person["gate_status"] === "in" && $person["left_at"] === null
-            )),
-        ],
+        "checkout" => $checkout,
         "message" => "This visitor is on campus. Confirm to check them out.",
     ]);
 }

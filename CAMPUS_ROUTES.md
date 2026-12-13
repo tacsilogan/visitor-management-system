@@ -5,6 +5,9 @@ walking routes visitors should take, in the admin dashboard's **Campus Map**. Da
 change: `phone_tracker/campus_routes_migration.sql` (import after
 `visitor_arrival_migration.sql`; safe to run again; a Railway deploy applies it by itself).
 
+Gates can be ways in only or ways out only, each on a site, with crossings between the sites:
+see `GATE_TYPES.md`.
+
 ## The editor
 
 The map fills the window beside one panel (`campus_setup.js`, redesigned 2026-12-11).

@@ -115,11 +115,15 @@ data class MapCommandRequest(val id: Int, val command: MapCommand)
  * map and the arrow turn with the line instead of the compass, which goes wrong beside concrete
  * and steel. [glideThrough] are the line's corners passed since the last position, so the
  * arrow moves along the line around them instead of cutting across.
+ *
+ * [locationAllowed]: the app may use the visitor's precise location. The arrow comes on as soon
+ * as it is, also when the visitor allows it after the map has loaded.
  */
 @Composable
 fun CampusMap(
     model: CampusMapModel,
     location: Location?,
+    locationAllowed: Boolean,
     headingSensor: HeadingSensor,
     following: Boolean,
     command: MapCommandRequest?,
@@ -144,6 +148,8 @@ fun CampusMap(
     val session = remember { MapSession() }
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
+    // The visitor's arrow is drawn (MapLibre's location component is enabled).
+    var arrowOn by remember { mutableStateOf(false) }
     val latestFollowDismissed by rememberUpdatedState(onFollowDismissed)
     val latestMarkerTapped by rememberUpdatedState(onMarkerTapped)
     val latestBearingChanged by rememberUpdatedState(onBearingChanged)
@@ -213,6 +219,7 @@ fun CampusMap(
         val loadedStyle = style ?: return@LaunchedEffect
         addCampusLayers(context, loadedStyle)
         activateLocation(context, loadedMap, loadedStyle, headingSensor) { latestFollowDismissed() }
+        arrowOn = showArrow(context, loadedMap.locationComponent, locationAllowed)
         if (!session.cameraPlaced) {
             session.cameraPlaced = true
             placeInitialCamera(loadedMap, model.boundary, location, topPaddingPx, bottomPaddingPx)
@@ -261,10 +268,18 @@ fun CampusMap(
         loadedStyle.getSourceAs<GeoJsonSource>(SOURCE_ROUTE_LINKS)?.setGeoJson(lineFeatures(route?.connectors.orEmpty()))
     }
 
-    LaunchedEffect(style, location) {
+    // Android asks for location as the map opens after check-in, so the visitor often allows it
+    // only after the map has loaded: the arrow comes on then (and after a visit to Settings).
+    // Before, it stayed off until the map was opened again, though the route was drawn.
+    LaunchedEffect(style, locationAllowed) {
+        val component = map?.locationComponent ?: return@LaunchedEffect
+        if (style != null && component.isLocationComponentActivated) arrowOn = showArrow(context, component, locationAllowed)
+    }
+
+    LaunchedEffect(style, location, arrowOn) {
         val component = map?.locationComponent ?: return@LaunchedEffect
         val fix = location ?: return@LaunchedEffect
-        if (style != null && component.isLocationComponentActivated && component.isLocationComponentEnabled) {
+        if (style != null && arrowOn && component.isLocationComponentActivated && component.isLocationComponentEnabled) {
             // Through the corners passed, the arrow follows the line rather than cutting across.
             if (glideThrough.isEmpty()) component.forceLocationUpdate(fix) else component.forceLocationUpdate(glideThrough + fix, false)
         }
@@ -274,9 +289,9 @@ fun CampusMap(
     // otherwise with the compass.
     val lineMode = lineBearing != null
     fun trackingMode() = if (lineMode || !headingSensor.available) CameraMode.TRACKING_GPS else CameraMode.TRACKING_COMPASS
-    LaunchedEffect(style, following, location != null) {
+    LaunchedEffect(style, following, location != null, arrowOn) {
         val component = map?.locationComponent ?: return@LaunchedEffect
-        if (style == null || !component.isLocationComponentActivated || !component.isLocationComponentEnabled) return@LaunchedEffect
+        if (style == null || !arrowOn || !component.isLocationComponentActivated || !component.isLocationComponentEnabled) return@LaunchedEffect
         if (following) {
             if (location == null) return@LaunchedEffect
             component.setCameraMode(trackingMode())
@@ -285,9 +300,9 @@ fun CampusMap(
             component.setCameraMode(CameraMode.NONE)
         }
     }
-    LaunchedEffect(style, lineMode) {
+    LaunchedEffect(style, lineMode, arrowOn) {
         val component = map?.locationComponent ?: return@LaunchedEffect
-        if (style == null || !component.isLocationComponentActivated || !component.isLocationComponentEnabled) return@LaunchedEffect
+        if (style == null || !arrowOn || !component.isLocationComponentActivated || !component.isLocationComponentEnabled) return@LaunchedEffect
         component.setRenderMode(if (lineMode) RenderMode.GPS else RenderMode.COMPASS)
         // Only while following: a visitor who moved the map keeps it where they put it.
         if (component.cameraMode != CameraMode.NONE) component.setCameraMode(trackingMode())
@@ -493,12 +508,21 @@ private fun activateLocation(
             override fun onCameraTrackingChanged(currentMode: Int) = Unit
         })
     }
-    if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
-        PackageManager.PERMISSION_GRANTED
+}
+
+/**
+ * Turns the visitor's arrow on when the app may use their precise location ([allowed], checked
+ * again here); returns whether it is on. It is never turned off: a visitor who takes the
+ * permission away keeps the last arrow, greyed out once no position comes.
+ */
+private fun showArrow(context: Context, component: LocationComponent, allowed: Boolean): Boolean {
+    if (allowed && !component.isLocationComponentEnabled &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
     ) {
         component.setLocationComponentEnabled(true)
         component.setRenderMode(RenderMode.COMPASS)
     }
+    return component.isLocationComponentEnabled
 }
 
 private fun stopTracking(map: MapLibreMap) {

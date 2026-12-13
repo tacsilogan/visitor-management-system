@@ -57,6 +57,8 @@ JSON for this Android client file.
      gate, and the visitor app on the website)
    - `phone_tracker/step_photo_originals_migration.sql` (step photos keep the photo as it was
      chosen, so they can be edited again)
+   - `phone_tracker/gate_types_migration.sql` (ways in and ways out: gate types and sites, crossings
+     between the sites, and the guards' Let through and Let in; `GATE_TYPES.md`)
 
    An existing database only needs the files it is missing. Every migration can be run
    again safely. Do not import `app_users_office_code_migration.sql`,

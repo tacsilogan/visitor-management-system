@@ -13,14 +13,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.rounded.Apartment
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +60,8 @@ import kotlin.math.max
 import kotlin.math.min
 import ph.edu.isatu.visitor.navigation.GeoPoint
 import ph.edu.isatu.visitor.navigation.OfficeDirections
+import ph.edu.isatu.visitor.navigation.WayStep
+import ph.edu.isatu.visitor.navigation.WayStepKind
 
 /*
  * Going on from one office to the next (NEXT_STOP.md): the Next stop screen when a meeting is done
@@ -89,6 +98,12 @@ internal data class NextStopInfo(
     val minutes: Int?,
     val alongPaths: Boolean,
     val sketch: TripSketchModel?,
+    /** The site the next office is on, when it isn't the one the visitor is on (GATE_TYPES.md). */
+    val otherSite: String? = null,
+    /** "Your way" to the other site: out, across, in, the office (GateRules.yourWay). */
+    val way: List<WayStep> = emptyList(),
+    /** Why the way doesn't go by a nearer gate: "The Old Site Entrance is for coming in only." */
+    val gateNote: String? = null,
 )
 
 /** A small drawing of the trip: the campus outline, the walkways, and the way (or a straight line). */
@@ -111,6 +126,14 @@ internal fun NextStopInfo.spokenLine(distance: (Double) -> String): String = bui
     when {
         sameBuilding -> add("It's in this building, so there's no need to go outside. ")
         meters != null && minutes != null && alongPaths -> add("About $minutes minutes on foot, ${distance(meters)}. ")
+    }
+    otherSite?.let { add("It's at the $it. ") }
+    val out = way.firstOrNull { it.kind == WayStepKind.OUT }
+    val comeIn = way.firstOrNull { it.kind == WayStepKind.IN }
+    when {
+        out != null && comeIn != null -> add("${out.title}, then ${comeIn.title.replaceFirstChar { it.lowercase() }}. ")
+        out != null -> add("${out.title}. ")
+        comeIn != null -> add("${comeIn.title}. ")
     }
     leaveBuilding?.let { add("First, go back out the main door of $it.") }
 }.joinToString("").trim()
@@ -182,6 +205,16 @@ internal fun NextStopScreen(
                             Text(it, style = MaterialTheme.typography.bodyMedium, color = MutedInk)
                         }
                     }
+                    info.otherSite?.let { site ->
+                        Row(
+                            Modifier.fillMaxWidth().background(BlueSurface, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = IsatuBlueDark, modifier = Modifier.size(20.dp))
+                            Text("At the $site", color = IsatuBlueDark, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 19.sp)
+                        }
+                    }
                     if (info.sameBuilding) {
                         Row(
                             Modifier.fillMaxWidth().background(BlueSurface, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 9.dp),
@@ -200,6 +233,7 @@ internal fun NextStopScreen(
                     if (!info.sameBuilding) {
                         info.sketch?.let { TripSketch(it, next.office, Modifier.fillMaxWidth().height(170.dp)) }
                     }
+                    if (info.way.isNotEmpty()) YourWay(info.way, distanceText)
                     if (next.message.isNotBlank() && info.sameBuilding) {
                         Text(
                             next.message,
@@ -224,6 +258,12 @@ internal fun NextStopScreen(
                     Text(it, style = MaterialTheme.typography.bodyMedium, color = Color(0xFF334155))
                 }
             }
+            info.gateNote?.takeIf { !info.sameBuilding }?.let {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top, modifier = Modifier.padding(horizontal = 2.dp)) {
+                    Icon(Icons.Rounded.Info, contentDescription = null, tint = IsatuBlue, modifier = Modifier.size(20.dp).padding(top = 2.dp))
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = Color(0xFF334155))
+                }
+            }
         }
         Column(
             Modifier.fillMaxWidth().background(Color.White).padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 12.dp),
@@ -243,6 +283,41 @@ internal fun NextStopScreen(
                 else -> PrimaryButton("Start directions", onStart, Modifier.fillMaxWidth())
             }
             HearAgain(onHear, label = "Hear it again", modifier = Modifier.align(Alignment.CenterHorizontally))
+        }
+    }
+}
+
+/** "Your way": out of one site, across, into the other, then the office, one line each. */
+@Composable
+private fun YourWay(steps: List<WayStep>, distanceText: (Double) -> String) {
+    Column {
+        Text("YOUR WAY", color = MutedInk, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp, modifier = Modifier.padding(bottom = 8.dp))
+        steps.forEachIndexed { index, step ->
+            val (background, tint) = when (step.kind) {
+                WayStepKind.OUT -> Color(0xFFB54708) to Color.White
+                WayStepKind.CROSS -> YellowSurface to Color(0xFF9A6700)
+                WayStepKind.IN -> Color(0xFF0E7C66) to Color.White
+                WayStepKind.ARRIVE -> IsatuBlue to Color.White
+            }
+            val icon = when (step.kind) {
+                WayStepKind.OUT -> Icons.Rounded.ArrowUpward
+                WayStepKind.CROSS -> Icons.AutoMirrored.Rounded.DirectionsWalk
+                WayStepKind.IN -> Icons.Rounded.ArrowDownward
+                WayStepKind.ARRIVE -> Icons.Rounded.Place
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.size(28.dp).background(background, CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(17.dp))
+                    }
+                    if (index < steps.lastIndex) Box(Modifier.width(2.dp).height(22.dp).background(BorderSoft))
+                }
+                Column(Modifier.weight(1f).padding(top = 3.dp)) {
+                    Text(step.title, fontWeight = FontWeight.SemiBold, color = Ink, fontSize = 15.sp, lineHeight = 19.sp)
+                    val detail = listOfNotNull(step.detail.takeIf { it.isNotBlank() }, step.meters?.let(distanceText)).joinToString(" · ")
+                    if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodySmall, color = MutedInk)
+                }
+            }
         }
     }
 }

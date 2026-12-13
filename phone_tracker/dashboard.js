@@ -2239,7 +2239,22 @@
         facts.replaceChildren();
         addFact(facts, "Destination", visitor.office_label);
         addFact(facts, "Purpose", [visitor.purpose, visitor.subject].filter(Boolean).join(" · "));
-        addFact(facts, "Checked in", formatTime(visitor.checked_in_at) + (visitor.checked_in_by ? " by " + visitor.checked_in_by : ""));
+        // Where the guards let them in, through or out (GATE_TYPES.md).
+        const passes = visitor.gate_passes || [];
+        const passAt = function (action) {
+            const pass = passes.filter(function (item) { return item.action === action; }).pop();
+            return pass ? " at the " + pass.gate : "";
+        };
+        addFact(facts, "Checked in", formatTime(visitor.checked_in_at) + passAt("check_in")
+            + (visitor.checked_in_by ? " by " + visitor.checked_in_by : ""));
+        const crossings = passes.filter(function (pass) {
+            return pass.action === "let_through" || pass.action === "let_in";
+        }).map(function (pass) {
+            return (pass.action === "let_in" ? "Let in " : "Let through ") + formatTime(pass.at) + " at the " + pass.gate;
+        });
+        if (crossings.length) {
+            addFact(facts, "Gates", crossings.join(" · "));
+        }
         if (onCampus) {
             addFact(facts, "On campus", formatDuration(secondsSince(visitor.checked_in_at)), "is-live-count");
             if (visitor.scheduled_start_at && visitor.scheduled_end_at) {
@@ -2259,7 +2274,8 @@
             }
         } else {
             const time = (CHECKOUT_LABELS[visitor.checkout_method] || { label: "Time out" }).label;
-            addFact(facts, time, formatTime(visitor.completed_at) + (visitor.checked_out_by ? " by " + visitor.checked_out_by : ""));
+            addFact(facts, time, formatTime(visitor.completed_at) + passAt("check_out")
+                + (visitor.checked_out_by ? " by " + visitor.checked_out_by : ""));
             const start = parseServerDate(visitor.checked_in_at);
             const end = parseServerDate(visitor.completed_at);
             if (start && end) {

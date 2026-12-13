@@ -288,6 +288,30 @@ class ApiModelTest {
     }
 
     @Test
+    fun gateTypesSitesAndCrossingsArriveWithTheCampusMap() {
+        val json = """{"success": true, "data": {"appointment_id": 7, "campus_configured": true,
+            "gates": [{"name": "Old Site Exit", "latitude": 10.6856, "longitude": 122.51195, "use": "out", "site": "Old Site"},
+                      {"name": "Main Gate", "latitude": 10.685, "longitude": 122.512}],
+            "stops": [{"appointment_id": 8, "office_code": "IT", "status": "checked_in", "site": "New Site"}],
+            "walking_routes": [{"id": 3, "office_code": "", "name": "Old Site Exit → New Site Gate", "start_label": "Old Site Exit",
+                "end_label": "New Site Gate", "kind": "crossing", "distance_meters": 160, "points": [[10.6856, 122.51195], [10.6851, 122.513]]}],
+            "current_site": "Old Site", "between_sites": true}}"""
+        val map = gson.fromJson<ApiEnvelope<CampusMapData>>(json, campusMapType).data!!
+        assertEquals("out", map.gates[0].use)
+        assertEquals("Old Site", map.gates[0].site)
+        assertEquals("a gate from an older server: both ways", "both", map.gates[1].use)
+        assertEquals("", map.gates[1].site)
+        assertEquals("New Site", map.stops[0].site)
+        assertEquals("crossing", map.walkingRoutes[0].kind)
+        assertEquals("New Site Gate", map.walkingRoutes[0].endLabel)
+        assertEquals("Old Site", map.currentSite)
+        assertTrue(map.betweenSites)
+        val older = gson.fromJson<ApiEnvelope<CampusMapData>>("""{"success": true, "data": {"appointment_id": 7, "stops": []}}""", campusMapType).data!!
+        assertEquals("", older.currentSite)
+        assertFalse(older.betweenSites)
+    }
+
+    @Test
     fun directionsInsideABuildingArriveWithTheCampusMap() {
         val gson = com.google.gson.GsonBuilder()
             .setFieldNamingPolicy(com.google.gson.FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES)

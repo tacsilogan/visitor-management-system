@@ -285,9 +285,16 @@ class WalkwayPlanner(walkways: List<Walkway>) {
      * within [JOIN_MAX_METERS] of the visitor or [FINISH_MAX_METERS] of the target (the app
      * then points straight at the target). Passing the [previous] path keeps the route steady
      * when two ways are about as long; [targetOffice] (an office code) makes the path arrive
-     * along that office's own routes when it has any.
+     * along that office's own routes when it has any. [avoid]: gates the walk must not pass
+     * through (GateRules.gatesToAvoid): no walkway point within [AVOID_GATE_METERS] of them.
      */
-    fun plan(from: GeoPoint, to: GeoPoint, previous: WalkingPath? = null, targetOffice: String? = null): WalkingPath? {
+    fun plan(
+        from: GeoPoint,
+        to: GeoPoint,
+        previous: WalkingPath? = null,
+        targetOffice: String? = null,
+        avoid: List<GeoPoint> = emptyList(),
+    ): WalkingPath? {
         if (isEmpty) return null
         val px = toX(from.longitude)
         val py = toY(from.latitude)
@@ -300,6 +307,7 @@ class WalkwayPlanner(walkways: List<Walkway>) {
         val ownRoutes = if (targetOffice.isNullOrBlank()) emptyList() else exitCandidates.filter { walkwayOffice[walkwayOf[it.from]] == targetOffice }
         val exits = nearestWalkways(ownRoutes.ifEmpty { exitCandidates })
         if (entries.isEmpty() || exits.isEmpty()) return null
+        val blocked = blockedNodes(avoid, px, py, tx, ty)
 
         // Every node starts at the cost of walking onto the walkway and along it to that node.
         val best = DoubleArray(xs.size) { Double.MAX_VALUE }
@@ -310,6 +318,7 @@ class WalkwayPlanner(walkways: List<Walkway>) {
             val joinCost = entry.distance * OFF_WALKWAY_FACTOR
             for ((node, partial) in listOf(entry.from to entry.fromFrom, entry.to to entry.fromTo)) {
                 val cost = joinCost + partial
+                if (blocked != null && blocked[node]) continue
                 if (cost < best[node]) {
                     best[node] = cost
                     entryOf[node] = entry
@@ -325,6 +334,7 @@ class WalkwayPlanner(walkways: List<Walkway>) {
             val costs = edgesCost[node]
             for (index in targets.indices) {
                 val next = targets[index]
+                if (blocked != null && blocked[next]) continue
                 val step = if (node in preferred && next in preferred) costs[index] * STICKY_FACTOR else costs[index]
                 val total = cost + step
                 if (total < best[next]) {
@@ -354,15 +364,17 @@ class WalkwayPlanner(walkways: List<Walkway>) {
                 }
             }
             // The visitor and the target beside the same stretch of walkway.
-            entries.firstOrNull { it.segment == candidate.segment }?.let { entry ->
-                val total = entry.distance * OFF_WALKWAY_FACTOR + abs(entry.fromFrom - candidate.fromFrom) + finishCost
-                if (total < bestTotal) {
-                    bestTotal = total
-                    exitNode = NONE
-                    exit = candidate
-                    direct = entry
+            entries.firstOrNull { it.segment == candidate.segment }
+                ?.takeIf { blocked == null || !(blocked[candidate.from] || blocked[candidate.to]) }
+                ?.let { entry ->
+                    val total = entry.distance * OFF_WALKWAY_FACTOR + abs(entry.fromFrom - candidate.fromFrom) + finishCost
+                    if (total < bestTotal) {
+                        bestTotal = total
+                        exitNode = NONE
+                        exit = candidate
+                        direct = entry
+                    }
                 }
-            }
         }
         val leave = exit ?: return null
 
@@ -427,6 +439,34 @@ class WalkwayPlanner(walkways: List<Walkway>) {
             turns = findTurns(points, cumulative, start, end),
             nodes = used,
         )
+    }
+
+    /**
+     * The walkway points within [AVOID_GATE_METERS] of the gates in [avoid], or null when none
+     * is. A zone around the visitor or the target shrinks to leave them outside it, so a visitor
+     * standing at such a gate can still walk away from it (campus_trip.js does the same).
+     */
+    private fun blockedNodes(avoid: List<GeoPoint>, px: Double, py: Double, tx: Double, ty: Double): BooleanArray? {
+        if (avoid.isEmpty()) return null
+        val blocked = BooleanArray(xs.size)
+        var any = false
+        for (gate in avoid) {
+            val zx = toX(gate.longitude)
+            val zy = toY(gate.latitude)
+            var radius = AVOID_GATE_METERS
+            for ((x, y) in listOf(px to py, tx to ty)) {
+                val away = hypot(x - zx, y - zy)
+                if (away < radius) radius = maxOf(0.0, away - AVOID_MARGIN_METERS)
+            }
+            if (radius <= 0.0) continue
+            for (node in xs.indices) {
+                if (hypot(xs[node] - zx, ys[node] - zy) < radius) {
+                    blocked[node] = true
+                    any = true
+                }
+            }
+        }
+        return if (any) blocked else null
     }
 
     /** The turns along the walkway part of a path: where its direction changes by 30° or more. */
@@ -640,6 +680,10 @@ class WalkwayPlanner(walkways: List<Walkway>) {
         const val TURN_WINDOW_METERS = 8.0
         const val TURN_MIN_LEG_METERS = 2.5
         const val TURN_MERGE_METERS = 8.0
+        /** A gate the visitor must not use (GATE_TYPES.md): no walkway point this close to it. */
+        const val AVOID_GATE_METERS = 12.0
+        /** A visitor (or target) already that close to such a gate may still leave (reach) it. */
+        const val AVOID_MARGIN_METERS = 2.0
         private const val PARALLEL_COSINE = 0.85
         private const val PARALLEL_EPSILON = 1e-9
         private const val MIN_STEP_METERS = 0.3

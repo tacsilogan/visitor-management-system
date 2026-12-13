@@ -37,6 +37,10 @@
     const DUPLICATE_METERS = 0.3;
     const CELL_METERS = 20;
     const METERS_PER_DEGREE = 111194.93;
+    /** A way the visitor must not use (GATE_TYPES.md): no walkway point this close to the gate. */
+    const AVOID_GATE_METERS = 12;
+    /** A visitor (or target) already that close to such a gate may still leave it (reach it): the zone shrinks to this short of them. */
+    const AVOID_MARGIN_METERS = 2;
 
     /** A small binary heap of [cost, node], cheapest first. */
     function Heap() {
@@ -477,12 +481,47 @@
     };
 
     /**
+     * The walkway points within AVOID_GATE_METERS of the gates in `avoid` ([{latitude, longitude}]),
+     * or null when none is. A zone around the visitor or the target shrinks to leave them outside it.
+     */
+    WalkwayNetwork.prototype.blockedNodes = function (avoid, px, py, tx, ty) {
+        if (!avoid || !avoid.length) {
+            return null;
+        }
+        const xs = this.xs;
+        const ys = this.ys;
+        const blocked = new Uint8Array(xs.length);
+        let any = false;
+        avoid.forEach(function (gate) {
+            const zx = this.toX(Number(gate.longitude));
+            const zy = this.toY(Number(gate.latitude));
+            let radius = AVOID_GATE_METERS;
+            [[px, py], [tx, ty]].forEach(function (point) {
+                const away = Math.hypot(point[0] - zx, point[1] - zy);
+                if (away < radius) {
+                    radius = Math.max(0, away - AVOID_MARGIN_METERS);
+                }
+            });
+            if (radius <= 0) {
+                return;
+            }
+            for (let node = 0; node < xs.length; node++) {
+                if (Math.hypot(xs[node] - zx, ys[node] - zy) < radius) {
+                    blocked[node] = 1;
+                    any = true;
+                }
+            }
+        }, this);
+        return any ? blocked : null;
+    };
+
+    /**
      * The shortest walk from `from` to `to` along the walkways, as the app plans it, or null when
      * no walkway passes within JOIN_MAX_METERS of `from` or FINISH_MAX_METERS of `to`, or the
      * walkways there are not joined. `targetOffice` makes the path arrive along that office's own
-     * routes when it has any.
+     * routes when it has any. `avoid`: gates the walk must not pass through (gatesToAvoid()).
      */
-    WalkwayNetwork.prototype.plan = function (from, to, targetOffice) {
+    WalkwayNetwork.prototype.plan = function (from, to, targetOffice, avoid) {
         if (this.isEmpty) {
             return null;
         }
@@ -497,6 +536,7 @@
         if (!entries.length || !exits.length) {
             return null;
         }
+        const blocked = this.blockedNodes(avoid, px, py, tx, ty);
 
         const best = new Float64Array(xs.length).fill(Infinity);
         const cameFrom = new Int32Array(xs.length).fill(-1);
@@ -506,6 +546,9 @@
             const joinCost = entry.distance * OFF_WALKWAY_FACTOR;
             [[entry.from, entry.fromFrom], [entry.to, entry.fromTo]].forEach(function (pair) {
                 const cost = joinCost + pair[1];
+                if (blocked && blocked[pair[0]]) {
+                    return;
+                }
                 if (cost < best[pair[0]]) {
                     best[pair[0]] = cost;
                     entryOf[pair[0]] = entry;
@@ -524,6 +567,9 @@
             const costs = this.edgesCost[node];
             for (let index = 0; index < targets.length; index++) {
                 const next = targets[index];
+                if (blocked && blocked[next]) {
+                    continue;
+                }
                 const total = cost + costs[index];
                 if (total < best[next]) {
                     best[next] = total;
@@ -555,7 +601,7 @@
             });
             // The visitor and the target beside the same stretch of walkway.
             const entry = entries.find(function (item) { return item.segment === candidate.segment; });
-            if (entry) {
+            if (entry && !(blocked && (blocked[candidate.from] || blocked[candidate.to]))) {
                 const total = entry.distance * OFF_WALKWAY_FACTOR + Math.abs(entry.fromFrom - candidate.fromFrom) + finishCost;
                 if (total < bestTotal) {
                     bestTotal = total;
@@ -663,11 +709,31 @@
         return [ax + t * rx, ay + t * ry];
     }
 
+    /*
+     * Ways in and ways out (GATE_TYPES.md), as the app's GateRules.kt. Leaving a site (for another
+     * site, or for good), a visitor never goes through its ways in only; coming in to another site,
+     * never through its ways out only. A site that isn't known adds no rule.
+     */
+    function sameSite(a, b) {
+        return Boolean(a) && Boolean(b) && String(a).toLowerCase() === String(b).toLowerCase();
+    }
+
+    function gatesToAvoid(gates, fromSite, betweenSites, toSite, leavingCampus) {
+        const leaving = !betweenSites && Boolean(fromSite) && (leavingCampus || (Boolean(toSite) && !sameSite(fromSite, toSite)));
+        const entering = !leavingCampus && Boolean(toSite) && (betweenSites || (Boolean(fromSite) && !sameSite(fromSite, toSite)));
+        return (gates || []).filter(function (gate) {
+            return (leaving && gate.use === "in" && sameSite(gate.site, fromSite))
+                || (entering && gate.use === "out" && sameSite(gate.site, toSite));
+        });
+    }
+
     // For tests in the browser (tools/next_stop e2e) and the console.
     window.CampusWalkways = {
         Network: WalkwayNetwork,
         JOIN_MAX_METERS: JOIN_MAX_METERS,
         FINISH_MAX_METERS: FINISH_MAX_METERS,
+        AVOID_GATE_METERS: AVOID_GATE_METERS,
+        gatesToAvoid: gatesToAvoid,
     };
 
     if (!window.CampusSetup) {
@@ -754,9 +820,31 @@
             }
         });
         S.gates.forEach(function (gate) {
-            list.push({ key: "g:" + gate.id, kind: "gate", name: gate.name, point: [gate.latitude, gate.longitude] });
+            list.push({ key: "g:" + gate.id, kind: "gate", name: gate.name, point: [gate.latitude, gate.longitude], gate: gate });
         });
         return list;
+    }
+
+    /** The site a place is on: a gate's own, or the office's (GATE_TYPES.md); "" when not set. */
+    function siteOf(item) {
+        return item.kind === "gate" ? String(item.gate.site || "") : String(S.officeSites[item.code] || "");
+    }
+
+    function useText(gate) {
+        return gate.use === "in" ? "way in only" : gate.use === "out" ? "way out only" : "";
+    }
+
+    /** The gates (of `gates`) a planned walk goes past, in the order it passes them. */
+    function gatesPassed(plan, gates) {
+        return gates.map(function (gate) {
+            const point = [gate.latitude, gate.longitude];
+            for (let index = 1; index < plan.points.length; index++) {
+                if (core.segmentMeters(point, plan.points[index - 1], plan.points[index]) <= PASSES_GATE_METERS) {
+                    return { gate: gate, at: index };
+                }
+            }
+            return null;
+        }).filter(Boolean).sort(function (a, b) { return a.at - b.at; }).map(function (item) { return item.gate; });
     }
 
     function place(key) {
@@ -859,18 +947,32 @@
             result.fixOffice = to.kind === "office" ? to.code : null;
             return;
         }
-        const plan = net.plan(from.point, to.point, to.kind === "office" ? to.code : null);
+        // Ways in and ways out (GATE_TYPES.md): a trip to a gate leaves the campus there.
+        const leaving = to.kind === "gate";
+        const avoid = window.CampusWalkways.gatesToAvoid(S.gates, siteOf(from), false, leaving ? "" : siteOf(to), leaving);
+        const office = to.kind === "office" ? to.code : null;
+        let plan = net.plan(from.point, to.point, office, avoid);
+        const free = avoid.length ? net.plan(from.point, to.point, office) : plan;
+        if (!plan && free) {
+            // No way around it: the app falls back to this way, through the gate it should avoid.
+            plan = free;
+            result.forced = gatesPassed(free, avoid);
+        } else if (plan && free && free !== plan && free.lengthMeters + 1 < plan.lengthMeters) {
+            const skipped = gatesPassed(free, avoid);
+            if (skipped.length) {
+                result.skipped = { gates: skipped, meters: plan.lengthMeters - free.lengthMeters };
+            }
+        }
+        if (to.kind === "gate" && to.gate.use === "in") {
+            result.endNote = to.name + " is a way in only: the app never guides a visitor out through it.";
+        } else if (from.kind === "gate" && from.gate.use === "out") {
+            result.endNote = from.name + " is a way out only: visitors don't come in by it.";
+        }
         if (plan) {
             result.plan = plan;
-            result.gates = S.gates.filter(function (gate) {
-                const point = [gate.latitude, gate.longitude];
-                for (let index = 1; index < plan.points.length; index++) {
-                    if (core.segmentMeters(point, plan.points[index - 1], plan.points[index]) <= PASSES_GATE_METERS) {
-                        return true;
-                    }
-                }
-                return false;
-            }).map(function (gate) { return gate.name; });
+            result.gates = gatesPassed(plan, S.gates).map(function (gate) {
+                return gate.name + (useText(gate) ? " (" + useText(gate) + ")" : "");
+            });
             return;
         }
         const entries = net.entries(from.point);
@@ -934,15 +1036,30 @@
             if (plan.finishMeters >= STRAIGHT_LEG_NOTE_METERS) {
                 notes.push("The last " + formatMeters(plan.finishMeters) + " to " + esc(result.to.name) + " is a straight line: that is how far its pin is from the nearest walkway.");
             }
+            const names = function (gates) {
+                return gates.map(function (gate) { return esc(gate.name) + " (" + useText(gate) + ")"; }).join(" and ");
+            };
+            if (result.skipped) {
+                notes.push("Not through the " + names(result.skipped.gates) + ": that way would be about " + formatMeters(result.skipped.meters) + " shorter.");
+            }
+            if (result.endNote) {
+                notes.push(esc(result.endNote));
+            }
+            const warn = result.forced && result.forced.length
+                ? '<p class="ce-trip-note is-warn">The only way goes through the ' + names(result.forced)
+                    + ". Record a crossing from a gate visitors may use, so the app guides them the right way.</p>"
+                : "";
             const routesUsed = plan.routes.map(function (route, index) {
-                return '<li><i style="background:' + core.officeColor(route.office_code) + '"></i><span>' + (index + 1) + ". " + esc(route.name)
-                    + "<small>" + esc(core.officeName(route.office_code)) + "</small></span></li>";
+                const crossing = route.office_code === "";
+                return '<li><i style="background:' + (crossing ? "#475467" : core.officeColor(route.office_code)) + '"></i><span>' + (index + 1) + ". " + esc(route.name)
+                    + "<small>" + esc(crossing ? "Crossing between the sites" : core.officeName(route.office_code)) + "</small></span></li>";
             }).join("");
             return '<div class="ce-trip-card is-ok" role="status">'
                 + '<span class="ofc-chip is-green">Joined</span>'
                 + '<div class="ce-trip-figures"><b>' + formatMeters(plan.lengthMeters) + "</b><span>about " + walkMinutes(plan.lengthMeters) + " min on foot</span></div>"
-                + "<p>From " + esc(fromName) + " along the walkways" + (result.gates.length ? ", past the " + esc(result.gates.join(" and ")) + " gate" + (result.gates.length > 1 ? "s" : "") : "") + ", to " + esc(toName) + ".</p>"
+                + "<p>From " + esc(fromName) + " along the walkways" + (result.gates.length ? ", past " + esc(result.gates.join(", then ")) : "") + ", to " + esc(toName) + ".</p>"
                 + notes.map(function (note) { return '<p class="ce-trip-note">' + note + "</p>"; }).join("")
+                + warn
                 + "</div>"
                 + (routesUsed ? '<div class="ce-trip-routes"><b>Routes it uses</b><ul>' + routesUsed + "</ul>"
                     + '<p class="ce-step-note">On the phone, the app plans from where the visitor actually stands, so the start can differ a little.</p></div>' : "")

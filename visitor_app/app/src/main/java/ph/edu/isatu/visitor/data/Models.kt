@@ -427,7 +427,18 @@ data class LocationBatchData(
 
 data class CampusPointDto(val latitude: Double = 0.0, val longitude: Double = 0.0)
 
-data class CampusGateDto(val name: String = "", val latitude: Double = 0.0, val longitude: Double = 0.0)
+/**
+ * A campus gate. [use] is "both", "in" (way in only) or "out" (way out only); [site] names the
+ * part of the campus it opens onto, like "Old Site", or is empty on a campus with one site. An
+ * older server sends neither, and every gate counts as both ways on one site.
+ */
+data class CampusGateDto(
+    val name: String = "",
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val use: String = "both",
+    val site: String = "",
+)
 
 /** One step from the building door to the office door (Campus Map > Inside). */
 data class DirectionStepDto(
@@ -467,6 +478,8 @@ data class CampusStopDto(
      * first; null while it goes on, or from an older server.
      */
     val completedBy: String? = null,
+    /** The part of the campus the office is on, like "New Site"; empty when the campus has one. */
+    val site: String = "",
 )
 
 /**
@@ -475,11 +488,16 @@ data class CampusStopDto(
  */
 data class WalkingRouteDto(
     val id: Long = 0,
+    /** Empty for a crossing: a walk from one site's gate to another's, for no office. */
     val officeCode: String = "",
     val name: String = "",
     val startLabel: String = "",
     val distanceMeters: Double = 0.0,
     val points: List<List<Double>> = emptyList(),
+    /** "office" or "crossing". */
+    val kind: String = "office",
+    /** A crossing's end gate. */
+    val endLabel: String = "",
 )
 
 /**
@@ -521,6 +539,13 @@ data class CampusMapData(
     val arrivalMaxAccuracyMeters: Double = 8.0,
     /** Keeping the arrow on the route line: the Admin's two distances. */
     val routeLine: RouteLineDto = RouteLineDto(),
+    /**
+     * The site the guards last saw the visitor on (a gate pass or a finished meeting), or empty
+     * when the server cannot tell or the campus has one site.
+     */
+    val currentSite: String = "",
+    /** True after a guard let the visitor through toward another site and before the next gate. */
+    val betweenSites: Boolean = false,
     val serverTime: String? = null,
 )
 

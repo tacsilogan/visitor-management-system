@@ -75,6 +75,8 @@ jobs:
         run: docker exec web php /var/www/html/phone_tracker/tools/group_visits_test.php
       - name: Keeping visitors on the route line, and satellite pictures
         run: docker exec web php /var/www/html/phone_tracker/tools/route_line_test.php --database
+      - name: Ways in and ways out, Let through and Let in at the gates
+        run: docker exec web php /var/www/html/phone_tracker/tools/gate_types_test.php
 
       # Each failed check is written as an error note, which shows on the pull request
       # without opening the log.
@@ -140,6 +142,8 @@ jobs:
           [ "$over" = 1 ] || fail "Request limits: expected only the 12 MB request to admin_route_line.php over the 8 MB limit; PHP reported $over requests over it"
           line=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" -d '{"snap_meters":5,"weak_gps_meters":5}' "$base/admin_route_line.php")
           [ "$line" = 401 ] || [ "$line" = 403 ] || fail "Changing the route line distances without signing in: expected 401 or 403, got $line"
+          pass=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" -d '{"token":"x","gate":"Main Gate","kind":"let_through"}' "$base/scan_gate_pass.php")
+          [ "$pass" = 401 ] || [ "$pass" = 403 ] || fail "Letting a visitor through a gate without signing in: expected 401 or 403, got $pass"
 
           # The published password "password" no longer works; the chosen one asks for a new password.
           jar=$(mktemp)

@@ -500,7 +500,15 @@ paths:
         administrator recorded (CAMPUS_ROUTES.md): id, office_code, name, start_label, distance_meters, and
         points as [latitude, longitude] pairs from the route's start (usually a gate) to the office; it is
         empty until campus_routes_migration.sql is imported. The app joins the routes into one walkway
-        network and guides the visitor along it.
+        network and guides the visitor along it. Ways in and ways out (GATE_TYPES.md, once
+        gate_types_migration.sql is imported): each gate has use ("both", "in" for a way in only, "out"
+        for a way out only) and site (like "Old Site", or empty); each stop has site (its office's, or
+        empty); each walking route has kind ("office", or "crossing" for a route between two sites'
+        gates, whose office_code is empty) and end_label (a crossing's end gate); current_site and
+        between_sites say where the visitor is by their last gate pass, the office they last reached, or
+        a meeting an office marked done (between_sites is true after a Let through and before the next
+        gate; current_site is empty when nothing says). The app keeps walks away from a site's ways in
+        only when leaving it and from its ways out only when coming in.
       parameters:
         - in: query
           name: appointment_id

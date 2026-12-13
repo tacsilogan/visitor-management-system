@@ -92,10 +92,23 @@
     // The ID check before a check-in, and who came in after it (id_check.js, GROUP_VISITS.md).
     const idCheckHost = document.getElementById("scanIdCheck");
     const scanDoneList = document.getElementById("scanDoneList");
+    // The gate this guard stands at, and a visitor let through or in there (GATE_TYPES.md).
+    const gatePicker = document.getElementById("scanGatePicker");
+    const gateSelect = document.getElementById("scanGateSelect");
+    const gateHint = document.getElementById("scanGateHint");
+    const gatePassPanel = document.getElementById("gatePassPanel");
+    const gatePassWarning = document.getElementById("gatePassWarning");
+    const confirmGatePassBtn = document.getElementById("confirmGatePassBtn");
+    const gatePassNote = document.getElementById("gatePassNote");
+    const gatePassCheckoutBtn = document.getElementById("gatePassCheckoutBtn");
+    const gatePassCheckoutNote = document.getElementById("gatePassCheckoutNote");
+    const GATE_KEY = "isatu.scanGate";
 
     let scanner = null;
     // The pass waiting for the guard to confirm its check-out (second scan).
     let pendingCheckout = null;
+    // The Let through or Let in waiting for the guard to confirm.
+    let pendingGatePass = null;
     // The pass whose IDs the guard is checking.
     let pendingIdCheck = null;
     let scannerRunning = false;
@@ -160,6 +173,9 @@
 
     function hideCheckout() {
         pendingCheckout = null;
+        pendingGatePass = null;
+        gatePassPanel.hidden = true;
+        gatePassWarning.hidden = true;
         checkoutPanel.hidden = true;
         checkoutStay.hidden = true;
         checkoutWarnings.hidden = true;
@@ -192,12 +208,65 @@
         return ["Booked", day + ", " + time(start) + (end && !Number.isNaN(end.getTime()) ? " – " + time(end) : "")];
     }
 
+    /* ---------- The gate this guard stands at (GATE_TYPES.md) ---------- */
+
+    let gates = [];
+
+    /** The picked gate's name, or "" when none is picked (scans then work as before). */
+    function currentGate() {
+        return gatePicker.hidden ? "" : gateSelect.value;
+    }
+
+    function gateUseText(gate) {
+        return gate.use === "in" ? "way in only" : gate.use === "out" ? "way out only" : "";
+    }
+
+    function showGateHint() {
+        const gate = gates.find(function (item) { return item.name === gateSelect.value; });
+        gatePicker.classList.toggle("is-unset", !gate);
+        if (!gate) {
+            gateHint.textContent = "Choose your gate, so a visitor going on to the other site is let through, not checked out.";
+        } else {
+            gateHint.textContent = [gate.site, gateUseText(gate)].filter(Boolean).join(" · ")
+                || "Give this gate a site in Campus map so visitors can be let through here.";
+        }
+    }
+
+    function loadGates() {
+        fetch("campus_map.php", { credentials: "same-origin" })
+            .then(function (response) { return response.json(); })
+            .then(function (data) {
+                gates = (data && data.success && data.campus && data.campus.gates) || [];
+                if (!gates.length) {
+                    gatePicker.hidden = true;
+                    return;
+                }
+                let saved = "";
+                try { saved = window.localStorage.getItem(GATE_KEY) || ""; } catch (error) {}
+                gateSelect.replaceChildren(new Option("Choose your gate", ""));
+                gates.forEach(function (gate) {
+                    gateSelect.appendChild(new Option(gate.name, gate.name));
+                });
+                gateSelect.value = gates.some(function (gate) { return gate.name === saved; }) ? saved : "";
+                gatePicker.hidden = false;
+                showGateHint();
+            })
+            .catch(function () {
+                gatePicker.hidden = true;
+            });
+    }
+
+    gateSelect.addEventListener("change", function () {
+        try { window.localStorage.setItem(GATE_KEY, gateSelect.value); } catch (error) {}
+        showGateHint();
+    });
+
     function postScan(body) {
         return fetch("scan_appointment.php", {
             method: "POST",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
+            body: JSON.stringify(Object.assign({ gate: currentGate() }, body)),
         }).then(function (response) {
             return response.json().catch(function () {
                 throw new Error("The check-in service returned an invalid response. Please try again.");
@@ -251,6 +320,19 @@
                     });
             },
         });
+        // Their office is at the other site: check them in here, then point them there.
+        const note = data.site_note;
+        if (note) {
+            const box = document.createElement("div");
+            box.className = "scan-site-note";
+            const title = document.createElement("strong");
+            title.textContent = "Their office is at the " + note.office_site;
+            const text = document.createElement("span");
+            text.textContent = note.office_label + " is at the " + note.office_site + ". Check them in here, then point them to the "
+                + (note.way_in && note.way_in.length ? note.way_in.join(" or the ") : note.office_site) + ".";
+            box.append(title, text);
+            idCheckHost.insertBefore(box, idCheckHost.firstChild);
+        }
         revealScanResult();
     }
 
@@ -497,13 +579,167 @@
         scanResult.className = "security-scan-result is-success";
         scanResultLabel.textContent = "Checked out";
         scanResultTitle.textContent = (data.visitor_full_name || "Visitor") + " checked out";
-        scanResultText.textContent = data.message || "Time out was recorded and location tracking has stopped.";
+        scanResultText.textContent = (data.message || "Time out was recorded and location tracking has stopped.")
+            + (data.gate ? " Out at the " + data.gate + "." : "");
         updateResultDetails({
             appointment_id: data.appointment_id,
             visitor_full_name: data.visitor_full_name,
             office_label: data.office_label,
             checked_in_at: data.checked_in_at,
         });
+        openOverrideBtn.hidden = true;
+        scanNextBtn.textContent = "Scan next visitor";
+        scanNextBtn.hidden = false;
+        revealScanResult();
+    }
+
+    function clockTime(value) {
+        const date = value ? new Date(String(value).replace(" ", "T")) : null;
+        return date && !Number.isNaN(date.getTime())
+            ? new Intl.DateTimeFormat("en-PH", { hour: "numeric", minute: "2-digit" }).format(date)
+            : "";
+    }
+
+    function agoText(value) {
+        const date = value ? new Date(String(value).replace(" ", "T")) : null;
+        return date && !Number.isNaN(date.getTime()) ? formatDuration((Date.now() - date.getTime()) / 1000) + " ago" : "";
+    }
+
+    /** A list of facts under the card's text, as on the ID check. */
+    function gatePassFacts(rows) {
+        const list = document.createElement("dl");
+        list.className = "security-gatepass-facts";
+        rows.filter(function (row) { return row[1]; }).forEach(function (row) {
+            const wrap = document.createElement("div");
+            const term = document.createElement("dt");
+            const value = document.createElement("dd");
+            term.textContent = row[0];
+            value.textContent = row[1];
+            wrap.append(term, value);
+            list.appendChild(wrap);
+        });
+        scanDoneList.replaceChildren(list);
+    }
+
+    /**
+     * A later scan of a visitor going on to a stop at the other site (GATE_TYPES.md): let them
+     * through (out of this site) or in (to the site of their next stop). Their visit goes on.
+     */
+    function showGatePassResult(data) {
+        hideCheckout();
+        const pass = data.pass || {};
+        const next = pass.next_stop || {};
+        const name = data.visitor_full_name || "this visitor";
+        const through = pass.kind === "let_through";
+        const done = pass.done_stops || [];
+        const checkedIn = pass.checked_in;
+        const left = pass.left;
+        const nextText = next.office_label + (next.scheduled_start_at ? " · " + clockTime(next.scheduled_start_at) : "");
+        const timeIn = clockTime(data.checked_in_at) + (checkedIn ? ", " + checkedIn.gate : "");
+        scanResult.className = "security-scan-result is-pass";
+        scanResultDetails.hidden = true;
+        if (through) {
+            scanResultLabel.textContent = "Going to their next stop";
+            scanResultTitle.textContent = "Let " + name + " through";
+            scanResultText.textContent = (done.length ? window.IdCheck.listNames(done) + (done.length === 1 ? " is" : " are") + " done. " : "")
+                + "Their next stop is at the " + next.site + ".";
+            gatePassFacts([
+                ["Done", done.join(", ")],
+                ["Next stop", nextText],
+                ["Way in", (next.way_in || []).length ? "At the " + next.way_in.join(" or the ") : ""],
+                ["Time in", timeIn],
+            ]);
+        } else {
+            const here = !next.site || String(next.site).toLowerCase() === String(pass.gate_site || "").toLowerCase();
+            const stop = done.length ? "next stop" : "office";
+            scanResultLabel.textContent = !here ? "Coming in" : done.length ? "Coming for their next stop" : "Coming for their office";
+            scanResultTitle.textContent = "Let " + name + " in";
+            const after = here ? " Their " + stop + " is on this side." : " Their " + stop + ", " + next.office_label + ", is at the " + next.site + ".";
+            if (left) {
+                scanResultText.textContent = "Left the " + left.site + " " + agoText(left.at) + " by the " + left.gate + ". Their ID was checked at check-in." + after;
+            } else if (checkedIn) {
+                scanResultText.textContent = "Checked in " + agoText(checkedIn.at) + " at the " + checkedIn.gate + ", with their ID." + after;
+            } else {
+                scanResultText.textContent = "Already checked in." + after;
+            }
+            gatePassFacts([
+                [done.length ? "Next stop" : "Going to", nextText],
+                ["Building", next.building],
+                ["Left", left ? clockTime(left.at) + ", " + left.gate : ""],
+                ["Time in", timeIn],
+            ]);
+        }
+        gatePassWarning.textContent = pass.warning || "";
+        gatePassWarning.hidden = !pass.warning;
+        confirmGatePassBtn.querySelector("span").textContent = through ? "Let through" : "Let in";
+        gatePassNote.textContent = "Notes the time at the " + pass.gate + ". "
+            + (through ? "Their visit and map go on." : "No second check-in, no second ID check.");
+        const cancelled = ((data.checkout || {}).stops || []).filter(function (stop) {
+            return ["approved", "checked_in", "pending_approval", "reschedule_proposed"].includes(stop.status);
+        }).map(function (stop) { return stop.office_label; });
+        gatePassCheckoutNote.textContent = "Only if they're leaving for good."
+            + (cancelled.length ? " " + window.IdCheck.listNames(cancelled) + (cancelled.length === 1 ? " is" : " are") + " cancelled and told." : "");
+        pendingGatePass = { token: lastSentToken, kind: pass.kind, gate: pass.gate, name: name, data: data };
+        gatePassPanel.hidden = false;
+        openOverrideBtn.hidden = true;
+        scanNextBtn.textContent = "Not now";
+        scanNextBtn.hidden = false;
+        revealScanResult();
+        window.setTimeout(function () { confirmGatePassBtn.focus({ preventScroll: true }); }, 60);
+    }
+
+    function confirmGatePass() {
+        if (!pendingGatePass) {
+            return;
+        }
+        const pass = pendingGatePass;
+        confirmGatePassBtn.disabled = true;
+        fetch("scan_gate_pass.php", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token: pass.token, gate: pass.gate, kind: pass.kind }),
+        })
+            .then(function (response) {
+                return response.json().catch(function () {
+                    throw new Error("The scan service returned an invalid response. Please try again.");
+                });
+            })
+            .then(function (data) {
+                if (!data || !data.success) {
+                    showErrorResult((data && data.message) || "Could not note this at the gate.", null);
+                    return;
+                }
+                hideCheckout();
+                const next = data.next_stop || {};
+                scanResult.className = "security-scan-result is-success";
+                scanResultLabel.textContent = data.action === "let_in" ? "Let in" : "Let through";
+                scanResultTitle.textContent = (data.visitor_full_name || pass.name) + (data.action === "let_in" ? " let in" : " let through");
+                scanResultText.textContent = "Noted at " + clockTime(data.at) + " at the " + data.gate + ". Their visit and map go on"
+                    + (next.office_label ? "; next stop " + next.office_label + (next.site && data.action !== "let_in" ? " at the " + next.site : "") : "") + ".";
+                scanResultDetails.hidden = true;
+                openOverrideBtn.hidden = true;
+                scanNextBtn.textContent = "Scan next visitor";
+                scanNextBtn.hidden = false;
+                revealScanResult();
+            })
+            .catch(function (error) {
+                showErrorResult(error.message || "Could not reach the server. Please try again.", null);
+            })
+            .finally(function () {
+                confirmGatePassBtn.disabled = false;
+            });
+    }
+
+    /** The same gate let them through or in moments ago: nothing to do. */
+    function showAlreadyPassedResult(data) {
+        hideCheckout();
+        const pass = data.gate_pass || {};
+        scanResult.className = "security-scan-result is-success";
+        scanResultLabel.textContent = pass.action === "let_in" ? "Already let in" : "Already let through";
+        scanResultTitle.textContent = "This visitor was just " + (pass.action === "let_in" ? "let in" : "let through");
+        scanResultText.textContent = data.message || "Their visit goes on.";
+        scanResultDetails.hidden = true;
         openOverrideBtn.hidden = true;
         scanNextBtn.textContent = "Scan next visitor";
         scanNextBtn.hidden = false;
@@ -521,7 +757,7 @@
             method: "POST",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ token: checkout.token }),
+            body: JSON.stringify({ token: checkout.token, gate: currentGate() }),
         })
             .then(function (response) {
                 return response.json().catch(function () {
@@ -609,7 +845,7 @@
             method: "POST",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ token: token }),
+            body: JSON.stringify({ token: token, gate: currentGate() }),
         })
             .then(function (response) {
                 return response.text().then(function (body) {
@@ -637,6 +873,14 @@
                 pauseScanner();
                 if (data.action === "checkout_ready") {
                     showCheckoutResult(data);
+                    return;
+                }
+                if (data.action === "pass_ready") {
+                    showGatePassResult(data);
+                    return;
+                }
+                if (data.action === "already_passed") {
+                    showAlreadyPassedResult(data);
                     return;
                 }
                 if (data.action === "check_ids") {
@@ -1033,6 +1277,13 @@
     });
     scanNextBtn.addEventListener("click", prepareNextScan);
     confirmCheckoutBtn.addEventListener("click", confirmCheckout);
+    confirmGatePassBtn.addEventListener("click", confirmGatePass);
+    // Leaving for good after all: the usual check-out, at this gate.
+    gatePassCheckoutBtn.addEventListener("click", function () {
+        if (pendingGatePass) {
+            showCheckoutResult(pendingGatePass.data);
+        }
+    });
     openOverrideBtn.addEventListener("click", openOverrideDialog);
     document.getElementById("closeQrOverrideBtn").addEventListener("click", closeOverrideDialog);
     document.getElementById("cancelQrOverrideBtn").addEventListener("click", closeOverrideDialog);
@@ -1112,5 +1363,6 @@
     });
 
     showReadyResult();
+    loadGates();
     loadCameras();
 })();

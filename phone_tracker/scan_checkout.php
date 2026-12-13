@@ -6,7 +6,8 @@ require_once __DIR__ . "/monitoring_service.php";
 
 // Security confirmed the check-out offered by the second scan of a visitor pass
 // (scan_appointment.php). The pass code is sent again, so a check-out always needs the
-// visitor's pass, never just an id.
+// visitor's pass, never just an id. "gate", when the guard picked one, notes where they left
+// (GATE_TYPES.md).
 
 if ($_SERVER["REQUEST_METHOD"] !== "POST") {
     http_response_code(405);
@@ -75,6 +76,9 @@ if (!$ended) {
     echo json_encode($response);
     exit;
 }
+$gate = gate_pass_gate($conn, $input["gate"] ?? null);
+gate_pass_record($conn, (int) $visitor["id"], $visitor["visit_id"] ? (int) $visitor["visit_id"] : null, "check_out", $gate,
+    (int) $_SESSION["user_id"]);
 $conn->close();
 
 $seconds = max(0, strtotime($ended["completed_at"]) - strtotime((string) $visitor["checked_in_at"]));
@@ -92,4 +96,5 @@ echo json_encode([
     "checked_in_at" => $visitor["checked_in_at"],
     "completed_at" => $ended["completed_at"],
     "seconds_on_campus" => $seconds,
+    "gate" => $gate["name"] ?? null,
 ]);

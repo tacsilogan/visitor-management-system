@@ -170,6 +170,18 @@ import ph.edu.isatu.visitor.navigation.routeInstruction
 import ph.edu.isatu.visitor.navigation.sideWords
 import ph.edu.isatu.visitor.navigation.walkingMinutes
 import ph.edu.isatu.visitor.navigation.walkingMinutesAlongPath
+import ph.edu.isatu.visitor.navigation.GATE_WAY_IN_ONLY
+import ph.edu.isatu.visitor.navigation.exitGates
+import ph.edu.isatu.visitor.navigation.gateRuleLine
+import ph.edu.isatu.visitor.navigation.gateUseText
+import ph.edu.isatu.visitor.navigation.gatesOnPath
+import ph.edu.isatu.visitor.navigation.gatesToAvoid
+import ph.edu.isatu.visitor.navigation.point
+import ph.edu.isatu.visitor.navigation.sameSite
+import ph.edu.isatu.visitor.navigation.theGate
+import ph.edu.isatu.visitor.navigation.visitorSite
+import ph.edu.isatu.visitor.navigation.wrongGateNear
+import ph.edu.isatu.visitor.navigation.yourWay
 
 /** What the campus visit screen needs to know about the visit itself. */
 data class CampusVisit(
@@ -344,17 +356,36 @@ fun TrackingMapScreen(
     var exitRequested by rememberSaveable(visit.trackingAppointmentId) { mutableStateOf(false) }
     val exitMode = exitRequested || allStopsDone
     val gates = campusMap?.gates.orEmpty()
+    val finishedStop = stopsOnMap.lastOrNull { (it.status == "completed" || it.appointmentId in saidOver) && it.arrivedAt != null }
+    // Where the visitor is, for the ways in and out (GATE_TYPES.md): the server's word, else the
+    // site of the office they're at or just left.
+    val whereNow = visitorSite(
+        campusMap?.currentSite.orEmpty(),
+        campusMap?.betweenSites == true,
+        (destination?.takeIf { it.arrivedAt != null } ?: finishedStop)?.site.orEmpty(),
+    )
     var chosenGate by rememberSaveable(visit.trackingAppointmentId, exitMode) { mutableStateOf<String?>(null) }
-    LaunchedEffect(exitMode, steady != null, gates, planner) {
+    // A way in only that is nearer than the gate chosen: the sheet says why it isn't used.
+    var closerWayIn by remember(visit.trackingAppointmentId, exitMode) { mutableStateOf<CampusGateDto?>(null) }
+    LaunchedEffect(exitMode, steady != null, gates, planner, whereNow) {
         val from = steady?.point ?: return@LaunchedEffect
         if (exitMode && (chosenGate == null || gates.none { it.name == chosenGate })) {
-            // The gate nearest on foot along the walkways; a gate no walkway reaches counts as
-            // farther than it looks, since the way there is unknown.
-            chosenGate = gates.minByOrNull { gate ->
-                val point = GeoPoint(gate.latitude, gate.longitude)
-                planner.plan(from, point)?.lengthMeters
-                    ?: (GeoMath.distanceMeters(from, point) * WalkwayPlanner.OFF_WALKWAY_FACTOR)
-            }?.name
+            // The gate nearest on foot along the walkways, never a way in only; a gate no walkway
+            // reaches counts as farther than it looks, since the way there is unknown.
+            val avoid = gatesToAvoid(gates, whereNow, "", leavingCampus = true).map { it.point() }
+            fun walk(gate: CampusGateDto, keepAway: List<GeoPoint>): Double =
+                (if (keepAway.isEmpty()) null else planner.plan(from, gate.point(), avoid = keepAway)?.lengthMeters)
+                    ?: planner.plan(from, gate.point())?.lengthMeters
+                    ?: (GeoMath.distanceMeters(from, gate.point()) * WalkwayPlanner.OFF_WALKWAY_FACTOR)
+            val chosen = exitGates(gates).minByOrNull { walk(it, avoid) }
+            chosenGate = chosen?.name
+            closerWayIn = if (chosen == null) {
+                null
+            } else {
+                gates.filter { it.use == GATE_WAY_IN_ONLY && it.name != chosen.name }
+                    .minByOrNull { walk(it, emptyList()) }
+                    ?.takeIf { walk(it, emptyList()) < walk(chosen, avoid) }
+            }
         }
     }
     val target = remember(destination, exitMode, exitRequested, allStopsDone, chosenGate, gates, entryPoint, campusMap?.stops) {
@@ -381,7 +412,6 @@ fun TrackingMapScreen(
     // their next stop is somewhere else. They say when they are outside.
     var outsideStop by remember { mutableLongStateOf(preferences.outsideStop) }
     var headingOutOf by rememberSaveable { mutableLongStateOf(0L) }
-    val finishedStop = stopsOnMap.lastOrNull { (it.status == "completed" || it.appointmentId in saidOver) && it.arrivedAt != null }
     val leavingStop = campusMap?.stops.orEmpty().firstOrNull { it.appointmentId == headingOutOf }
         ?: finishedStop?.takeIf { it.appointmentId != outsideStop && mustLeaveBuilding(it.building, destination?.building) }
     val leaving = remember(leavingStop) { leavingStop?.toDirections() }
@@ -419,6 +449,20 @@ fun TrackingMapScreen(
     // after the visitor has been clearly off the line for a while.
     var walkingPath by remember { mutableStateOf<WalkingPath?>(null) }
     var lockedRoute by remember(visit.trackingAppointmentId) { mutableStateOf<LockedRoute?>(null) }
+    // The gates this walk must not pass through (GATE_TYPES.md): the line goes around them.
+    val avoidGates = remember(gates, whereNow, target?.kind, destination?.site) {
+        when (target?.kind) {
+            TargetKind.OFFICE -> gatesToAvoid(gates, whereNow, destination?.site.orEmpty(), leavingCampus = false)
+            TargetKind.GATE, TargetKind.ENTRY -> gatesToAvoid(gates, whereNow, "", leavingCampus = true)
+            null -> emptyList()
+        }
+    }
+    val avoidPoints = remember(avoidGates) { avoidGates.map { it.point() } }
+    var lockedAvoid by remember { mutableStateOf<List<GeoPoint>>(emptyList()) }
+    // Gates to avoid the walk was planned from beside: the planner lets it leave by them (a visitor
+    // checked in at a way in only, whose office is at the other site, goes back out the way they
+    // came, as the guard says), so the app doesn't warn about them.
+    var plannedBeside by remember { mutableStateOf(emptySet<String>()) }
     // The Admin's two distances for keeping the arrow on the line (Campus map › Routes).
     val routeLineSettings = campusMap?.routeLine ?: RouteLineDto()
     val lineHeading = remember(visit.trackingAppointmentId) { LineHeading() }
@@ -432,7 +476,7 @@ fun TrackingMapScreen(
     // Walking along the line, the map turns with it; the corners just passed, for the arrow to glide through.
     var lineBearing by remember { mutableStateOf<Float?>(null) }
     var glideThrough by remember { mutableStateOf<List<Location>>(emptyList()) }
-    LaunchedEffect(live, target, campusArea, unit, arrivalRule, planner, mapHidden, routeLineSettings) {
+    LaunchedEffect(live, target, campusArea, unit, arrivalRule, planner, mapHidden, routeLineSettings, avoidPoints) {
         // Inside a building GPS would only give wrong directions, so it waits for the map's return.
         if (mapHidden) return@LaunchedEffect
         val current = live
@@ -441,14 +485,19 @@ fun TrackingMapScreen(
         val here = current?.steady
         val goal = target?.point
         var locked = lockedRoute
-        if (locked != null && (goal == null || locked.target != goal || locked.planner !== planner || locked.needsNewPlan)) {
+        if (locked != null && (goal == null || locked.target != goal || locked.planner !== planner || locked.needsNewPlan || lockedAvoid != avoidPoints)) {
             locked = null
             lastAlong = null
         }
         var plan: WalkingPath? = null
         if (locked == null && here != null && goal != null) {
-            plan = planner.plan(here.point, goal, walkingPath, target?.officeCode)
+            // Around the gates to avoid; through them only when there's no other way.
+            plan = planner.plan(here.point, goal, walkingPath, target?.officeCode, avoidPoints)
+                ?: if (avoidPoints.isEmpty()) null else planner.plan(here.point, goal, walkingPath, target?.officeCode)
             locked = LockedRoute.of(plan, planner, routeLineSettings.snapMeters, routeLineSettings.weakGpsMeters)
+            lockedAvoid = avoidPoints
+            plannedBeside = avoidGates.filter { GeoMath.distanceMeters(here.point, it.point()) < WalkwayPlanner.AVOID_GATE_METERS }
+                .map { it.name }.toSet()
         }
         locked?.snapper?.use(routeLineSettings.snapMeters, routeLineSettings.weakGpsMeters)
         lockedRoute = locked
@@ -587,14 +636,26 @@ fun TrackingMapScreen(
 
     // The Next stop screen: what ended, where to go next, how far along the walkways (NEXT_STOP.md).
     val visibleStops = stopsOnMap.filter { it.status !in setOf("cancelled", "rejected", "unanswered") }
-    val nextStopInfo = remember(nextStopOnScreen, destination, justFinished, planner, boundary, steady == null, outsideStop) {
+    val nextStopInfo = remember(nextStopOnScreen, destination, justFinished, planner, boundary, steady == null, outsideStop, gates, campusMap?.currentSite, campusMap?.betweenSites) {
         val next = destination
         val finished = justFinished
         if (!nextStopOnScreen || next == null || finished == null) return@remember null
         val same = sameBuilding(finished.building, next.building)
         val from = finished.point() ?: steady?.point
         val to = next.point()
-        val plan = if (!same && from != null && to != null) planner.plan(from, to, null, next.officeCode) else null
+        // To another site: out by its way out, in by the next site's way in (GATE_TYPES.md).
+        val fromSite = visitorSite(campusMap?.currentSite.orEmpty(), campusMap?.betweenSites == true, finished.site)
+        val avoid = gatesToAvoid(gates, fromSite, next.site, leavingCampus = false)
+        val shortest = if (!same && from != null && to != null) planner.plan(from, to, null, next.officeCode) else null
+        val plan = if (avoid.isEmpty() || shortest == null || from == null || to == null) {
+            shortest
+        } else {
+            planner.plan(from, to, null, next.officeCode, avoid.map { it.point() }) ?: shortest
+        }
+        val skipped = if (plan != null && plan !== shortest && shortest != null) gatesOnPath(shortest.points, avoid) else emptyList()
+        val otherSite = next.site.trim().takeIf {
+            !same && it.isNotBlank() && (fromSite.between || (fromSite.site.isNotBlank() && !sameSite(fromSite.site, it)))
+        }
         val meters = plan?.lengthMeters ?: if (from != null && to != null) GeoMath.distanceMeters(from, to) else null
         NextStopInfo(
             finishedOffice = finished.label,
@@ -613,6 +674,9 @@ fun TrackingMapScreen(
             meters = meters,
             minutes = meters?.let { if (plan != null) walkingMinutesAlongPath(it) else walkingMinutes(it) },
             alongPaths = plan != null,
+            otherSite = otherSite,
+            way = if (plan != null && otherSite != null) yourWay(gatesOnPath(plan.points, gates), fromSite, otherSite, next.label, next.building) else emptyList(),
+            gateNote = skipped.firstOrNull()?.let { gateRuleLine(it.gate) },
             sketch = if (!same && from != null && to != null) {
                 TripSketchModel(
                     boundary = boundary,
@@ -631,6 +695,36 @@ fun TrackingMapScreen(
         nextStopInfo?.let { info ->
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             say(info.spokenLine { displayDistance(it, unit) })
+        }
+    }
+    // At a gate this walk mustn't use (a way in only, leaving; a way out only, coming in): the app
+    // says so once per gate and walk, and names the gate on the line instead.
+    val wrongGate = if (mapHidden) null else steady?.point?.let { here -> wrongGateNear(here, avoidGates.filter { it.name !in plannedBeside }) }
+    var wrongGatesSeen by remember(target?.key) { mutableStateOf(emptySet<String>()) }
+    val wrongGateWarning = wrongGate?.takeIf { it.name !in wrongGatesSeen }?.let { gate ->
+        val useInstead = walkingPath?.let { path -> gatesOnPath(path.points, gates) }.orEmpty()
+            .filter { it.gate.name != gate.name }
+            .let { onPath -> onPath.firstOrNull { sameSite(it.gate.site, gate.site) } ?: onPath.firstOrNull() }
+        val leaving = gate.use == GATE_WAY_IN_ONLY
+        val detail = when {
+            useInstead != null && leaving -> "To leave, use ${theGate(useInstead.gate.name)}, ${displayDistance(useInstead.alongMeters, unit)} along the path."
+            useInstead != null -> "To come in, use ${theGate(useInstead.gate.name)}, ${displayDistance(useInstead.alongMeters, unit)} along the path."
+            // No line to follow: on the way out the gate the app points at; otherwise nothing to say.
+            else -> target?.takeIf { it.kind == TargetKind.GATE }?.let { "To leave, use ${theGate(it.name)}." }
+        }
+        detail?.let {
+            WrongGateWarning(
+                gate = gate,
+                title = if (leaving) "This gate is for coming in only" else "This gate is for going out only",
+                detail = it,
+                button = if (leaving && target?.kind != TargetKind.OFFICE) "Show the way to the exit" else "Show the way",
+            )
+        }
+    }
+    LaunchedEffect(wrongGateWarning?.gate?.name) {
+        wrongGateWarning?.let {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            say("${it.title}. ${it.detail}")
         }
     }
     // "Is your meeting over?": asked by itself once the booked time is over (the server ended the
@@ -788,6 +882,7 @@ fun TrackingMapScreen(
                         exitMode = exitMode,
                         exitRequested = exitRequested,
                         allStopsDone = allStopsDone,
+                        exitNote = closerWayIn?.takeIf { exitMode }?.let { "${theGate(it.name).replaceFirstChar { c -> c.uppercase() }} is closer, but it's for coming in only." },
                         voiceOn = voiceOn,
                         voiceStatus = voiceStatus,
                         keepScreenOn = keepScreenOn,
@@ -838,6 +933,7 @@ fun TrackingMapScreen(
                     CampusMap(
                         model = mapModel,
                         location = shownLocation,
+                        locationAllowed = hasPermission,
                         headingSensor = headingSensor,
                         following = following,
                         command = command,
@@ -953,6 +1049,19 @@ fun TrackingMapScreen(
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
+        }
+        val warning = wrongGateWarning
+        if (warning != null && !askIfOver && !nearCardOpen && stepOnScreen == null && leaving == null && !nextStopOnScreen && helpPrompt == null) {
+            WrongGateCard(
+                warning = warning,
+                onShowWay = {
+                    wrongGatesSeen = wrongGatesSeen + warning.gate.name
+                    following = false
+                    walkingPath?.points?.takeIf { it.isNotEmpty() }?.let { send(MapCommand.Overview(it)) }
+                },
+                onHear = { say("${warning.title}. ${warning.detail}") },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
         if (nearCardOpen && directions != null && stepOnScreen == null && leaving == null && !nextStopOnScreen && officeTarget()) {
             BackHandler { nearCardOpen = false }
@@ -1348,6 +1457,8 @@ private fun VisitSheet(
     exitMode: Boolean,
     exitRequested: Boolean,
     allStopsDone: Boolean,
+    /** Heading out: why a nearer gate isn't the one chosen (it's a way in only). */
+    exitNote: String?,
     voiceOn: Boolean,
     voiceStatus: VoiceGuide.Status,
     keepScreenOn: Boolean,
@@ -1405,6 +1516,16 @@ private fun VisitSheet(
                 }
             }
             SharingBadge(sharing)
+        }
+        if (exitNote != null && !arrivedAtOffice) {
+            Row(
+                Modifier.fillMaxWidth().background(AppBackground, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Icon(Icons.Rounded.Info, contentDescription = null, tint = IsatuBlue, modifier = Modifier.size(18.dp))
+                Text(exitNote, style = MaterialTheme.typography.bodySmall, color = Ink)
+            }
         }
         if (arrivedAtOffice) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1706,6 +1827,48 @@ private fun PassDialog(payload: String, visitorName: String, reference: String?,
     }
 }
 
+/** What the app says at a gate the visitor mustn't use for this walk (GATE_TYPES.md). */
+internal data class WrongGateWarning(val gate: CampusGateDto, val title: String, val detail: String, val button: String)
+
+/** "This gate is for coming in only": over the map, near a gate the walk keeps away from. */
+@Composable
+internal fun WrongGateCard(warning: WrongGateWarning, onShowWay: () -> Unit, onHear: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+        color = Color.White,
+        shadowElevation = 14.dp,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 18.dp, end = 18.dp, top = 20.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                Box(Modifier.size(40.dp).background(Color(0xFFD92D20), CircleShape), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(width = 18.dp, height = 4.dp).background(Color.White, RoundedCornerShape(2.dp)))
+                }
+                Column(Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }) {
+                    Text(warning.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Ink)
+                    Text(warning.detail, style = MaterialTheme.typography.bodyMedium, color = MutedInk)
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Button(
+                    onClick = onShowWay,
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = IsatuBlue),
+                ) { Text(warning.button, fontWeight = FontWeight.SemiBold) }
+                TextButton(onClick = onHear, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Hear it", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
 /** Builds the guidance target for the office, a gate, or the check-in point. */
 private fun guidanceTarget(
     destination: CampusStopDto?,
@@ -1790,7 +1953,9 @@ private fun mapMarkers(
             }
         }
         campusMap.gates.forEach { gate ->
-            add(MapMarker("gate:${gate.name}", GeoPoint(gate.latitude, gate.longitude), MarkerStyle.Pin(gate.name, GateGreen)))
+            // "Old Site Entrance · way in only" for a one-way gate (GATE_TYPES.md).
+            val label = listOf(gate.name, gateUseText(gate)).filter { it.isNotBlank() }.joinToString(" · ")
+            add(MapMarker("gate:${gate.name}", GeoPoint(gate.latitude, gate.longitude), MarkerStyle.Pin(label, GateGreen)))
         }
         if (exitMode && campusMap.gates.isEmpty() && entryPoint != null) {
             add(MapMarker("entry", entryPoint, MarkerStyle.Pin("Check-in point", GateGreen)))

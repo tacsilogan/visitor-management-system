@@ -7,6 +7,7 @@ require_once __DIR__ . "/visit_service.php";
 require_once __DIR__ . "/monitoring_service.php";
 require_once __DIR__ . "/gate_service.php";
 require_once __DIR__ . "/visit_people_service.php";
+require_once __DIR__ . "/gate_pass_service.php";
 
 // A first scan of a pass shows whose it is and everyone on it; the guard checks each adult's ID,
 // then checks them in (GROUP_VISITS.md). "step" says which part this request is:
@@ -20,6 +21,10 @@ require_once __DIR__ . "/visit_people_service.php";
 // {"appointment_id": n} instead of {"token": …} checks a booked visitor in without their QR
 // code (GATE_REGISTRATION.md): the guard found the booking on the Security dashboard by name
 // or reference and checked the visitor's ID. Every other rule is the same as a scan.
+//
+// "gate": the gate the guard stands at, picked on the Scan page (GATE_TYPES.md). The check-in is
+// noted at that gate; a later scan of a visitor going on to a stop at the other site offers Let
+// through or Let in (scan_gate_pass.php) instead of a check-out.
 
 if ($_SERVER["REQUEST_METHOD"] !== "POST") {
     http_response_code(405);
@@ -50,6 +55,7 @@ if (!in_array($step, ["check", "confirm", "refuse"], true)) {
 }
 
 $securityUserId = (int) $_SESSION["user_id"];
+$gate = gate_pass_gate($conn, $input["gate"] ?? null);
 $visitColumns = visit_appointment_columns($conn);
 $stmt = $conn->prepare(
     "SELECT id, registration_code, status, visitor_full_name, device_name, office_code, visit_type,
@@ -80,7 +86,7 @@ if ($visitId > 0) {
         $details = visit_scan_details($visit, visit_stops($conn, $visitId));
         $trackingId = (int) $details["appointment_id"];
         $response = $visit["status"] === "checked_in"
-            ? gate_scan_on_campus($conn, $trackingId, $details)
+            ? gate_scan_on_campus($conn, $trackingId, $details, $gate)
             : gate_scan_completed($conn, $trackingId, $details);
     } elseif ($step === "refuse" && $visit) {
         $details = visit_scan_details($visit, visit_stops($conn, $visitId));
@@ -105,6 +111,12 @@ if ($visitId > 0) {
         }
         if (($response["action"] ?? "") === "checked_in") {
             $response["people"] = visit_people_payloads(visit_people_list($conn, ["appointment_id" => null, "visit_id" => $visitId]));
+            gate_pass_record($conn, (int) $response["appointment_id"], $visitId, "check_in", $gate, $securityUserId);
+        }
+        if (($response["action"] ?? "") === "check_ids") {
+            // Their first office is at the other site: the guard points them there.
+            $codes = array_column(array_filter(visit_stops($conn, $visitId), fn (array $stop): bool => $stop["status"] === "approved"), "office_code");
+            $response["site_note"] = gate_pass_site_note($conn, $gate, $codes);
         }
     }
     $conn->close();
@@ -137,7 +149,7 @@ $details = [
 ];
 
 if ($appt["status"] === "checked_in") {
-    $response = gate_scan_on_campus($conn, $appointmentId, $details);
+    $response = gate_scan_on_campus($conn, $appointmentId, $details, $gate);
     $conn->close();
     echo json_encode($response);
     exit;
@@ -258,6 +270,7 @@ if (!$hasOverride && $now > $scheduledEnd) {
 $pass = ["appointment_id" => $appointmentId, "visit_id" => null];
 if ($step === "check") {
     $response = visit_people_check_response($conn, $details, $pass);
+    $response["site_note"] = gate_pass_site_note($conn, $gate, [(string) $appt["office_code"]]);
     $conn->close();
     echo json_encode($response);
     exit;
@@ -357,6 +370,8 @@ try {
     exit;
 }
 
+// Noted at the gate the guard stands at (GATE_TYPES.md).
+gate_pass_record($conn, $appointmentId, null, "check_in", $gate, $securityUserId);
 $people = visit_people_payloads(visit_people_list($conn, $pass));
 $conn->close();
 echo json_encode(array_merge($details, [

@@ -5,6 +5,9 @@ visitor app (0.15.0) says so and shows the way to the next office, along the sam
 map uses. On the website, **Campus map** shows the administrator whether that way exists:
 offices are joined only where their routes meet (`CAMPUS_ROUTES.md`). No database change.
 
+Since app 0.16.0, a next office at the other site shows "At the New Site" and **Your way**: out by
+that site's way out, across, in by the other site's way in (`GATE_TYPES.md`).
+
 ## How a meeting ends
 
 | How | What the server records | What the app does |

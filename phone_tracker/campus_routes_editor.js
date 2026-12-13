@@ -92,6 +92,31 @@
         return R.list.filter(function (route) { return route.office_code === code; });
     }
 
+    /*
+     * Crossings (GATE_TYPES.md): routes from a gate of one site to a gate of the other, kept with
+     * no office (code ""). They live on the Gates screen instead of an office's page.
+     */
+    const CROSSING_COLOR = "#475467";
+
+    function targetName(code) {
+        return code ? core.officeName(code) : "the other site";
+    }
+
+    function colorFor(code) {
+        return code ? core.officeColor(code) : CROSSING_COLOR;
+    }
+
+    /** Back to where a route belongs: its office's page, or Gates for a crossing. */
+    function goHome(code) {
+        return code ? core.go("office", code) : core.go("gates");
+    }
+
+    /** The saved gate nearest a point, if it is within the crossing limit. */
+    function gateAt(point) {
+        const gate = point ? core.nearestGate(point) : null;
+        return gate && gate.distance <= START_GATE_RADIUS ? gate.name : "";
+    }
+
     function defaultStartLabel(points) {
         const gate = points.length ? core.nearestGate(points[0]) : null;
         return gate && gate.distance <= START_GATE_RADIUS ? gate.name : "";
@@ -110,6 +135,9 @@
     }
 
     function defaultRouteName(draft, startLabel) {
+        if (!draft.officeCode) {
+            return uniqueRouteName((startLabel || "Gate") + " → " + (draft.endLabel || "gate"), "", draft.editingId);
+        }
         const name = core.officeName(draft.officeCode);
         return uniqueRouteName(startLabel ? startLabel + " → " + name : "Route to " + name, draft.officeCode, draft.editingId);
     }
@@ -189,16 +217,19 @@
     function drawSaved(layer) {
         const working = Boolean(R.recorder || R.drawing || R.draft);
         const onOffice = S.screen === "office";
+        const onGates = S.screen === "gates";
         // On Try a trip (campus_trip.js) the trip is drawn on top and the routes stay in the background.
-        const quiet = S.screen === "boundary" || S.screen === "gates" || S.screen === "trip";
+        const quiet = S.screen === "boundary" || S.screen === "trip";
         R.list.forEach(function (route) {
             if (!Array.isArray(route.points) || route.points.length < 2) {
                 return;
             }
-            const mine = onOffice && route.office_code === S.code && !working;
+            const crossing = route.office_code === "";
+            // On Gates the crossings stand out and the offices' routes stay in the background.
+            const mine = ((onOffice && route.office_code === S.code) || (onGates && crossing)) && !working;
             const shown = route.id === R.shownId && !working;
-            const dim = working || quiet || (onOffice && route.office_code !== S.code);
-            const color = core.officeColor(route.office_code);
+            const dim = working || quiet || (onOffice && route.office_code !== S.code) || (onGates && !crossing);
+            const color = colorFor(route.office_code);
             const weight = mine || shown ? 6 : 4;
             const clickable = !S.mode && !S.gps && !working;
             L.polyline(route.points, { color: "#ffffff", weight: weight + 4, opacity: dim ? 0.3 : 0.85, interactive: false }).addTo(layer);
@@ -209,7 +240,11 @@
                 line.bindTooltip(esc(route.name) + " · " + formatDistance(route.distance_meters), { sticky: true, className: "ce-label" });
                 line.on("click", function (event) {
                     L.DomEvent.stopPropagation(event);
-                    if (!(S.screen === "office" && S.code === route.office_code)) {
+                    if (crossing) {
+                        if (S.screen !== "gates") {
+                            core.go("gates");
+                        }
+                    } else if (!(S.screen === "office" && S.code === route.office_code)) {
                         core.openOffice(route.office_code);
                     }
                 });
@@ -256,7 +291,7 @@
     function drawWork(layer) {
         layer.clearLayers();
         if (R.recorder && R.rec) {
-            const color = core.officeColor(R.recOffice);
+            const color = colorFor(R.recOffice);
             const points = R.rec.points;
             if (points.length >= 2) {
                 L.polyline(points, { color: "#ffffff", weight: 9, opacity: 0.9, interactive: false }).addTo(layer);
@@ -273,7 +308,7 @@
         } else if (R.draft && S.screen === "review") {
             const draft = R.draft;
             const points = reviewPoints(draft);
-            const color = core.officeColor(draft.officeCode);
+            const color = colorFor(draft.officeCode);
             if (draft.raw && !draft.manual && draft.clean) {
                 // The raw GPS track, thin and dashed, under the cleaned line.
                 L.polyline(draft.raw, { color: "#5f6b7a", weight: 2, dashArray: "4 5", opacity: 0.8, interactive: false }).addTo(layer);
@@ -287,7 +322,7 @@
 
     function drawDrawing(layer) {
         const drawing = R.drawing;
-        const color = core.officeColor(drawing.officeCode);
+        const color = colorFor(drawing.officeCode);
         if (drawing.points.length >= 2) {
             L.polyline(drawing.points, { color: "#ffffff", weight: 9, opacity: 0.9, interactive: false }).addTo(layer);
             const line = L.polyline(drawing.points, { color: color, weight: 5, opacity: 1 }).addTo(layer);
@@ -462,8 +497,8 @@
         clearDraft();
         core.stopMode();
         restoreSize();
-        S.screen = "office";
-        S.code = code;
+        S.screen = code ? "office" : "gates";
+        S.code = code || null;
         core.render();
         core.frameMap();
     }
@@ -483,7 +518,8 @@
         recorder.addCurrent();
         const status = recorder.status();
         if (status.points.length < 2 || status.distance < 2) {
-            core.toast("The route is too short so far. Walk to the department, then press I've arrived.", "error");
+            core.toast(R.recOffice ? "The route is too short so far. Walk to the department, then press I've arrived."
+                : "The crossing is too short so far. Walk to the other site's gate, then press I've arrived.", "error");
             return;
         }
         const final = recorder.stop();
@@ -509,9 +545,12 @@
     function recordHtml() {
         const status = R.rec;
         const paused = Boolean(status && status.state === "paused");
-        const name = core.officeName(S.code);
-        return '<header class="ce-ph"><h2><span class="ce-rec-dot' + (paused ? " is-paused" : "") + '" id="ceRecDot" aria-hidden="true"></span>Recording a route</h2>'
-            + "<p>To " + esc(name) + ". Walk from the gate the way a visitor should go, through doors and around buildings.</p></header>"
+        const crossing = !R.recOffice;
+        const name = targetName(R.recOffice);
+        return '<header class="ce-ph"><h2><span class="ce-rec-dot' + (paused ? " is-paused" : "") + '" id="ceRecDot" aria-hidden="true"></span>' + (crossing ? "Recording a crossing" : "Recording a route") + "</h2>"
+            + (crossing
+                ? "<p>Start at a gate of one site and walk to a gate of the other, the way a visitor should cross.</p></header>"
+                : "<p>To " + esc(name) + ". Walk from the gate the way a visitor should go, through doors and around buildings.</p></header>")
             + '<div class="ce-stats"><div><span>Time</span><strong id="ceRecTime">0:00</strong></div><div><span>Distance</span><strong id="ceRecDistance">0 m</strong></div>'
             + '<div><span>GPS</span><strong id="ceRecGps">—</strong></div></div>'
             + '<p class="ce-step-note" id="ceRecStatus" role="status">Waiting for GPS…</p>'
@@ -527,8 +566,8 @@
     /* ---------- Drawing on the map ---------- */
 
     function startDrawing(options) {
-        const officeCode = options.officeCode;
-        if (!officeCode) {
+        const officeCode = options.officeCode || "";
+        if (!officeCode && !options.link) {
             return;
         }
         if (busy()) {
@@ -547,10 +586,13 @@
             startLabel: options.startLabel === undefined ? null : options.startLabel,
             duration: options.duration === undefined ? null : options.duration,
             accuracy: options.accuracy === undefined ? null : options.accuracy,
+            // A crossing: the gate it ends at, and that it is one (for a reload).
+            link: !officeCode,
+            endLabel: options.endLabel === undefined ? null : options.endLabel,
             original: options.editingId ? JSON.stringify(points) : "[]",
         };
-        S.screen = "office";
-        S.code = officeCode;
+        S.screen = officeCode ? "office" : "gates";
+        S.code = officeCode || null;
         core.setMode({ kind: "draw", code: officeCode }, true);
         el("ceScroll").scrollTop = 0;
         core.render();
@@ -615,6 +657,7 @@
             endAccuracy: null,
             editingId: drawing.editingId,
             startLabel: drawing.startLabel,
+            endLabel: drawing.endLabel,
             name: drawing.name,
         });
     }
@@ -629,6 +672,8 @@
             startLabel: route.start_label,
             duration: route.duration_seconds,
             accuracy: route.average_accuracy_meters,
+            link: route.office_code === "",
+            endLabel: route.end_label || null,
         });
     }
 
@@ -644,6 +689,9 @@
 
     function reviewWarnings(draft, points) {
         const warnings = [];
+        if (!draft.officeCode) {
+            return crossingWarnings(draft, points);
+        }
         const name = core.officeName(draft.officeCode);
         const pin = S.pins[draft.officeCode];
         const end = points[points.length - 1];
@@ -673,8 +721,50 @@
         return { list: warnings, blocked: outside > 0 };
     }
 
+    /** A crossing must start and end at saved gates (the server checks the same, 40 m). */
+    function crossingWarnings(draft, points) {
+        const warnings = [];
+        let blocked = false;
+        const savedGate = function (name) {
+            return S.saved.gates.find(function (gate) { return gate.name.toLowerCase() === String(name || "").toLowerCase(); }) || null;
+        };
+        const ends = [["starts", draft.startLabel, points[0]], ["ends", draft.endLabel, points[points.length - 1]]];
+        ends.forEach(function (end) {
+            const gate = savedGate(end[1]);
+            if (!end[1]) {
+                warnings.push("Choose the gate it " + end[0] + " at.");
+                blocked = true;
+            } else if (!gate) {
+                warnings.push(end[1] + " is not saved yet. Save map first, then save the crossing.");
+                blocked = true;
+            } else {
+                const off = CampusGps.distanceMeters(end[2], [gate.latitude, gate.longitude]);
+                if (off > EDGE_TOLERANCE) {
+                    warnings.push("It " + end[0] + " " + Math.round(off) + " m from " + gate.name + ". Adjust the points so it " + end[0] + " at the gate.");
+                    blocked = true;
+                }
+            }
+        });
+        if (draft.startLabel && draft.endLabel && draft.startLabel.toLowerCase() === draft.endLabel.toLowerCase()) {
+            warnings.push("A crossing goes from one gate to another. Choose two different gates.");
+            blocked = true;
+        }
+        if (draft.method === "walked" && draft.accuracy !== null && draft.accuracy > 10) {
+            warnings.push("GPS was weak along the way (±" + Math.round(draft.accuracy) + " m on average). If the line looks off, adjust the points.");
+        }
+        const outside = points.filter(function (point) { return core.metersOutside(point) > EDGE_TOLERANCE; }).length;
+        if (outside) {
+            warnings.push(plural(outside, "point is", "points are") + " more than " + EDGE_TOLERANCE + " m outside the campus boundary. Adjust the points, or the boundary, to save it.");
+            blocked = true;
+        }
+        return { list: warnings, blocked: blocked };
+    }
+
     /** Whether a walked route may move an existing pin to where the admin stopped, and if so by default. */
     function pinChoice(draft, points) {
+        if (!draft.officeCode) {
+            return false;
+        }
         const pin = S.pins[draft.officeCode];
         const endAccuracy = draft.endAccuracy;
         const can = Boolean(pin) && draft.method === "walked" && !draft.manual && endAccuracy !== null && endAccuracy !== undefined && endAccuracy <= 12;
@@ -690,6 +780,10 @@
 
     function openReview(draft) {
         const points = reviewPoints(draft);
+        if (!draft.officeCode && (draft.endLabel === null || draft.endLabel === undefined)) {
+            // A crossing ends at the gate nearest its last point.
+            draft.endLabel = gateAt(points[points.length - 1]);
+        }
         if (draft.startLabel === null || draft.startLabel === undefined) {
             draft.startLabel = defaultStartLabel(points);
             // "Starts at" follows the line's first point until the admin types a start.
@@ -704,7 +798,7 @@
         R.saveError = "";
         restoreSize();
         S.screen = "review";
-        S.code = draft.officeCode;
+        S.code = draft.officeCode || null;
         el("ceScroll").scrollTop = 0;
         core.render();
         map().fitBounds(L.latLngBounds(points), { padding: [40, 40], maxZoom: 20 });
@@ -722,6 +816,9 @@
         const warnings = reviewWarnings(draft, points);
         const canMovePin = pinChoice(draft, points);
         const gateNames = S.gates.map(function (gate) { return gate.name; }).concat(["Guard house"]);
+        if (!draft.officeCode) {
+            return crossingReviewHtml(draft, points, length, warnings);
+        }
         return '<header class="ce-ph"><h2>' + (draft.editingId ? "Check the route" : "New route to " + esc(name)) + "</h2>"
             + "<p>" + (draft.method === "walked" ? "Recorded by walking. " : "Drawn on the map. ") + "Check the line on the map, then save.</p></header>"
             + '<div class="ce-stats"><div><span>Distance</span><strong>' + formatDistance(length) + "</strong></div>"
@@ -736,6 +833,31 @@
                 + " pin to where you stopped (GPS ±" + Math.round(draft.endAccuracy) + " m)</span></label>" : "")
             + (R.saveError ? '<p class="ce-error" role="alert">' + esc(R.saveError) + "</p>" : "")
             + '<button class="ofc-btn is-primary is-full" type="button" data-act="route-save"' + (warnings.blocked || R.saving ? " disabled" : "") + ">" + (R.saving ? "Saving…" : "Save route") + "</button>"
+            + '<div class="ce-inline"><button class="ce-textbtn" type="button" data-act="route-adjust">Adjust points</button>'
+            + '<button class="ce-textbtn is-danger" type="button" data-act="route-discard">Discard</button></div>';
+    }
+
+    /** Checking a crossing: its name, and the gates it runs between. */
+    function crossingReviewHtml(draft, points, length, warnings) {
+        const gateSelect = function (id, label, value) {
+            return '<label class="ce-field" for="' + id + '">' + label + '<select id="' + id + '"><option value="">Choose a gate</option>'
+                + S.gates.map(function (gate) {
+                    return '<option value="' + esc(gate.name) + '"' + (gate.name === value ? " selected" : "") + ">" + esc(gate.name)
+                        + (gate.site ? " · " + esc(gate.site) : "") + "</option>";
+                }).join("") + "</select></label>";
+        };
+        return '<header class="ce-ph"><h2>' + (draft.editingId ? "Check the crossing" : "New crossing") + "</h2>"
+            + "<p>" + (draft.method === "walked" ? "Recorded by walking. " : "Drawn on the map. ") + "It joins the walkways of the two sites. Visitors walk it either way.</p></header>"
+            + '<div class="ce-stats"><div><span>Distance</span><strong>' + formatDistance(length) + "</strong></div>"
+            + "<div><span>Walk</span><strong>~" + walkMinutes(length) + " min</strong></div>"
+            + "<div><span>Points</span><strong>" + points.length + "</strong></div></div>"
+            + (warnings.list.length ? '<ul class="ce-warn">' + warnings.list.map(function (text) { return "<li>" + esc(text) + "</li>"; }).join("") + "</ul>" : "")
+            + (draft.raw && !draft.manual ? '<label class="ce-check"><input type="checkbox" id="ceClean"' + (draft.clean ? " checked" : "") + "><span>Smooth out GPS wobble (the dashed line is the raw GPS track)</span></label>" : "")
+            + '<label class="ce-field" for="ceRouteName">Name<input id="ceRouteName" type="text" maxlength="120" autocomplete="off" value="' + esc(draft.name) + '"></label>'
+            + gateSelect("ceLinkStart", "From gate", draft.startLabel || "")
+            + gateSelect("ceLinkEnd", "To gate", draft.endLabel || "")
+            + (R.saveError ? '<p class="ce-error" role="alert">' + esc(R.saveError) + "</p>" : "")
+            + '<button class="ofc-btn is-primary is-full" type="button" data-act="route-save"' + (warnings.blocked || R.saving ? " disabled" : "") + ">" + (R.saving ? "Saving…" : "Save crossing") + "</button>"
             + '<div class="ce-inline"><button class="ce-textbtn" type="button" data-act="route-adjust">Adjust points</button>'
             + '<button class="ce-textbtn is-danger" type="button" data-act="route-discard">Discard</button></div>';
     }
@@ -755,6 +877,8 @@
             startLabel: draft.autoStart ? null : draft.startLabel,
             duration: draft.duration,
             accuracy: draft.accuracy,
+            link: !draft.officeCode,
+            endLabel: draft.officeCode ? null : draft.endLabel,
         });
         // Not a fresh drawing: Cancel must ask before dropping it.
         if (R.drawing) {
@@ -776,7 +900,7 @@
         const code = R.draft.officeCode;
         R.draft = null;
         clearDraft();
-        core.go("office", code);
+        goHome(code);
     }
 
     async function saveReview() {
@@ -808,7 +932,10 @@
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     id: draft.editingId,
-                    office_code: draft.officeCode,
+                    // A crossing between two gates (GATE_TYPES.md) has no office.
+                    link: !draft.officeCode,
+                    office_code: draft.officeCode || undefined,
+                    end_label: draft.officeCode ? undefined : String(draft.endLabel || ""),
                     name: name,
                     start_label: startLabel,
                     method: draft.method,
@@ -840,8 +967,13 @@
         }
         R.draft = null;
         clearDraft();
-        await core.go("office", saved.office_code);
+        await goHome(saved.office_code);
         let text = "Saved “" + saved.name + "” (" + formatDistance(saved.distance_meters) + ").";
+        if (!saved.office_code) {
+            core.toast(text + " Visitors going between the sites now walk it.");
+            document.dispatchEvent(new CustomEvent("campus:updated"));
+            return;
+        }
         // A department needs a pin as the visitor's destination: one without a pin gets it where
         // this route ends, the door the admin walked to.
         const office = core.officeName(saved.office_code);
@@ -870,9 +1002,12 @@
     async function deleteRoute(route) {
         const others = routesFor(route.office_code).length - 1;
         const office = core.officeName(route.office_code);
+        const crossing = route.office_code === "";
         if (!(await AppDialog.confirm({
-            title: "Delete the route “" + route.name + "”?",
-            message: (others ? "Visitors use the other route to " + office + "." : "Visitors to " + office + " get a straight pointer to the pin instead of a route.")
+            title: (crossing ? "Delete the crossing “" : "Delete the route “") + route.name + "”?",
+            message: (crossing
+                ? (others ? "Visitors use the other crossing between the sites." : "Visitors going between the sites get a straight pointer across instead.")
+                : others ? "Visitors use the other route to " + office + "." : "Visitors to " + office + " get a straight pointer to the pin instead of a route.")
                 + "\n\nThis cannot be undone.",
             confirmLabel: "Delete route",
             danger: true,
@@ -960,6 +1095,31 @@
                 + (!S.pins[code] && list.length ? '<p class="ce-step-note">Without a pin, visitors are guided to where the route ends.</p>' : "")
                 + buttons,
         };
+    }
+
+    /** "Between the sites" on the Gates screen: the crossings, and buttons to add one. */
+    function crossingsHtml() {
+        const list = routesFor("");
+        if (R.drawing && !R.drawing.officeCode) {
+            return '<p class="ce-step-note"><b>Click along the walkway on the map</b>, from a gate of one site to a gate of the other. The bar on the map has Undo, Reverse and Done.</p>';
+        }
+        if (R.unavailable) {
+            return '<p class="ce-error" role="alert">' + esc(R.unavailable) + "</p>";
+        }
+        const rows = list.map(function (route) {
+            return '<li class="ce-route' + (route.id === R.shownId ? " is-shown" : "") + '"><i style="background:' + CROSSING_COLOR + '"></i><div>'
+                + "<b>" + esc(route.name) + "</b>"
+                + "<small>" + esc(routeDetail(route)) + "</small>"
+                + '<div class="ce-inline">'
+                + (list.length > 1 ? '<button class="ce-textbtn" type="button" data-route-show="' + route.id + '" aria-label="Show ' + esc(route.name) + ' on the map">Show</button>' : "")
+                + (R.canEdit ? '<button class="ce-textbtn" type="button" data-route-edit="' + route.id + '" aria-label="Edit the points of ' + esc(route.name) + '">Edit points</button>'
+                    + '<button class="ce-textbtn is-danger" type="button" data-route-delete="' + route.id + '" aria-label="Delete ' + esc(route.name) + '">Delete</button>' : "")
+                + "</div></div></li>";
+        }).join("");
+        const buttons = R.loaded && R.canEdit ? '<div class="ce-actions">'
+            + '<button class="ofc-btn is-small' + (list.length ? " is-quiet" : "") + '" type="button" data-act="link-record">' + ICON.walkBtn + (list.length ? "Record another" : "Record by walking") + "</button>"
+            + '<button class="ofc-btn is-small is-quiet" type="button" data-act="link-draw">' + ICON.drawBtn + (list.length ? "Draw another" : "Draw on the map") + "</button></div>" : "";
+        return (rows ? '<ul class="ce-routes">' + rows + "</ul>" : '<p class="ce-empty">No crossing yet: visitors are pointed straight across.</p>') + buttons;
     }
 
     /* ---------- Visitor arrow on routes (admin_route_line.php) ---------- */
@@ -1161,7 +1321,7 @@
             detail = "A route waiting to be saved";
         }
         return '<div class="ce-resume" role="status"><b>Unfinished route</b>'
-            + "<span>" + esc(detail) + " to " + esc(core.officeName(code)) + ".</span>"
+            + "<span>" + esc(detail) + " to " + esc(targetName(code)) + ".</span>"
             + '<div class="ce-actions"><button class="ofc-btn is-small is-primary" type="button" data-act="resume-continue">Continue</button>'
             + '<button class="ofc-btn is-small is-quiet" type="button" data-act="resume-discard">Discard</button></div></div>';
     }
@@ -1217,6 +1377,13 @@
                 if (S.code) {
                     startDrawing({ officeCode: S.code });
                 }
+            },
+            // A crossing between the sites, from the Gates screen.
+            "link-record": function () {
+                startRecording("", null);
+            },
+            "link-draw": function () {
+                startDrawing({ officeCode: "", link: true });
             },
             "draw-undo": function () {
                 if (R.drawing && R.drawing.points.length) {
@@ -1339,6 +1506,18 @@
             } else if (target.id === "ceMovePin" && R.draft) {
                 R.draft.movePin = target.checked;
                 schedulePersist();
+            } else if ((target.id === "ceLinkStart" || target.id === "ceLinkEnd") && R.draft) {
+                if (target.id === "ceLinkStart") {
+                    R.draft.startLabel = target.value;
+                    R.draft.autoStart = false;
+                } else {
+                    R.draft.endLabel = target.value;
+                }
+                if (R.draft.autoName) {
+                    R.draft.name = defaultRouteName(R.draft, String(R.draft.startLabel || ""));
+                }
+                core.renderPanel();
+                schedulePersist();
             }
         },
         draw: draw,
@@ -1351,8 +1530,9 @@
         banner: function (mode) {
             if (mode.kind === "draw" && R.drawing) {
                 const points = R.drawing.points;
-                return core.bannerText("Click along the walkway to " + core.officeName(R.drawing.officeCode),
-                    "Start at a gate. Drag a point to move it, click a point to remove it, click the line to add one.")
+                return core.bannerText("Click along the walkway to " + targetName(R.drawing.officeCode),
+                    (R.drawing.officeCode ? "Start at a gate." : "Start at a gate of one site, end at a gate of the other.")
+                        + " Drag a point to move it, click a point to remove it, click the line to add one.")
                     + core.bannerTools('<span class="ce-banner-count">' + plural(points.length, "point", "points") + " · " + formatDistance(CampusGps.pathLength(points)) + "</span>"
                         + '<button class="ofc-btn is-small is-quiet" type="button" data-act="draw-undo"' + (points.length ? "" : " disabled") + ">Undo</button>"
                         + '<button class="ofc-btn is-small is-quiet" type="button" data-act="draw-reverse"' + (points.length > 1 ? "" : " disabled") + ">Reverse</button>"
@@ -1362,7 +1542,7 @@
             if (mode.kind === "record" && R.recorder) {
                 const status = R.rec;
                 const paused = Boolean(status && status.state === "paused");
-                return core.bannerText((paused ? "Paused · " : "Recording · ") + core.officeName(R.recOffice),
+                return core.bannerText((paused ? "Paused · " : "Recording · ") + (R.recOffice ? core.officeName(R.recOffice) : "crossing"),
                     status ? formatElapsed(status.elapsed) + " · " + formatDistance(status.distance)
                         + (status.current ? " · GPS ±" + Math.round(status.current.accuracy) + " m" : " · waiting for GPS") : "Waiting for GPS…");
             }
@@ -1416,6 +1596,19 @@
         },
         routePoints: function (code) {
             return routesFor(code).reduce(function (all, route) { return all.concat(route.points || []); }, []);
+        },
+        crossingsHtml: crossingsHtml,
+        /** Routes and crossings that start or end at a gate: a walkway reaches it. */
+        routesTouching: function (gate, radius) {
+            const at = [gate.latitude, gate.longitude];
+            const name = gate.name.toLowerCase();
+            return R.list.filter(function (route) {
+                const points = route.points || [];
+                const first = points[0];
+                const last = points[points.length - 1];
+                return (first && CampusGps.distanceMeters(first, at) <= radius) || (last && CampusGps.distanceMeters(last, at) <= radius)
+                    || String(route.start_label || "").toLowerCase() === name || String(route.end_label || "").toLowerCase() === name;
+            }).length;
         },
         routesStartingAt: function (gate, radius) {
             return R.list.filter(function (route) {

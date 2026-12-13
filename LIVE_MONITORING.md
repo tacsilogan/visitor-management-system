@@ -18,6 +18,8 @@ privacy rules for GPS. Database changes are in
 - **End visit** (dashboard table or visitor card) is for exceptions, such as a lost phone.
 - A visit to several offices checks out as one visit. Stops not visited yet are cancelled
   and their offices are told the visitor left.
+- At a gate between two sites, a later scan of a visitor with a stop still at the other site
+  offers **Let through** or **Let in** instead, and the visit goes on (`GATE_TYPES.md`).
 
 A checked-in visit no longer ends when its booked slot ends. It ends in one of four ways,
 stored in `checkout_method` on the appointment (or the visit, for several offices):

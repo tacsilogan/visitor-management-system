@@ -59,12 +59,17 @@
         loadError: "",
         updatedAt: "",
         boundary: [],
-        // Gates: { id, name, latitude, longitude, placed_by: "map"|"gps", accuracy_meters }.
+        // Gates: { id, name, latitude, longitude, placed_by: "map"|"gps", accuracy_meters,
+        // use: "both"|"in"|"out", site: "Old Site" or "" } (GATE_TYPES.md).
         gates: [],
         // Office pins: code -> { latitude, longitude, placed_by, accuracy_meters }.
         pins: {},
-        // The boundary, gates and pins as last saved, for Discard and for telling what changed.
-        saved: { boundary: [], gates: [], pins: {} },
+        // The site each office is on: code -> "Old Site" (one of the gates' sites).
+        officeSites: {},
+        // Whether the server keeps gate types and sites (gate_types_migration.sql).
+        gateTypes: false,
+        // The boundary, gates, pins and office sites as last saved, for Discard and for telling what changed.
+        saved: { boundary: [], gates: [], pins: {}, officeSites: {} },
         changes: [],
         saveError: "",
         saving: false,
@@ -311,14 +316,18 @@
                 name: String(gate.name),
                 latitude: Number(gate.latitude),
                 longitude: Number(gate.longitude),
+                use: ["in", "out"].indexOf(gate.use) === -1 ? "both" : gate.use,
+                site: String(gate.site || ""),
             }, placement(gate));
         });
+        S.gateTypes = Boolean(campus && campus.gates_have_types);
+        S.officeSites = Object.assign({}, campus && campus.office_sites && !Array.isArray(campus.office_sites) ? campus.office_sites : {});
         S.pins = {};
         (campus && Array.isArray(campus.offices) ? campus.offices : []).forEach(function (item) {
             S.pins[item.code] = Object.assign({ latitude: Number(item.latitude), longitude: Number(item.longitude) }, placement(item));
         });
         S.updatedAt = campus && campus.updated_at ? String(campus.updated_at) : "";
-        S.saved = copy({ boundary: S.boundary, gates: S.gates, pins: S.pins });
+        S.saved = copy({ boundary: S.boundary, gates: S.gates, pins: S.pins, officeSites: S.officeSites });
         S.changes = [];
         S.saveError = "";
         S.loaded = true;
@@ -386,6 +395,10 @@
                 const code = item.key.slice(4);
                 return !sameAs(S.pins[code], S.saved.pins[code]);
             }
+            if (item.key.indexOf("site:") === 0) {
+                const code = item.key.slice(5);
+                return (S.officeSites[code] || "") !== (S.saved.officeSites[code] || "");
+            }
             if (item.key.indexOf("gate:") === 0) {
                 const id = item.key.slice(5);
                 const find = function (list) { return list.find(function (gate) { return gate.id === id; }); };
@@ -430,8 +443,19 @@
         return {
             boundary: S.boundary,
             gates: S.gates.map(function (gate) {
-                return { name: gate.name, latitude: gate.latitude, longitude: gate.longitude, placed_by: gate.placed_by, accuracy_meters: gate.accuracy_meters };
+                return {
+                    name: gate.name, latitude: gate.latitude, longitude: gate.longitude, placed_by: gate.placed_by, accuracy_meters: gate.accuracy_meters,
+                    use: gate.use, site: gate.site,
+                };
             }),
+            // Only sites a gate still has: an office on a site no gate names any more loses it.
+            office_sites: Object.keys(S.officeSites).reduce(function (all, code) {
+                const site = S.officeSites[code];
+                if (site && siteNames().some(function (name) { return name.toLowerCase() === site.toLowerCase(); })) {
+                    all[code] = site;
+                }
+                return all;
+            }, {}),
             offices: Object.keys(S.pins).map(function (code) {
                 const pin = S.pins[code];
                 return { code: code, latitude: pin.latitude, longitude: pin.longitude, placed_by: pin.placed_by, accuracy_meters: pin.accuracy_meters };
@@ -497,6 +521,7 @@
         S.boundary = saved.boundary;
         S.gates = saved.gates;
         S.pins = saved.pins;
+        S.officeSites = saved.officeSites;
         S.changes = [];
         S.saveError = "";
         S.renaming = null;
@@ -786,7 +811,7 @@
                 riseOnHover: true,
                 title: draggable ? "Drag to move " + gate.name : gate.name,
             }).addTo(layers.gates);
-            marker.bindTooltip(esc(gate.name), {
+            marker.bindTooltip(esc(gate.name) + (gate.use && gate.use !== "both" ? " · " + gateUseText(gate.use) : ""), {
                 permanent: onGates || labelsAll || S.screen === "overview",
                 direction: "top",
                 offset: [0, -8],
@@ -1253,7 +1278,7 @@
         const inside = hook("insideStep", code) || { active: false, chip: "", body: "" };
 
         return '<header class="ce-ph">' + back("All offices", "overview")
-            + '<div class="ce-title-row"><h2>' + esc(item.name) + "</h2>" + stateChip + "</div></header>"
+            + '<div class="ce-title-row"><h2>' + esc(item.name) + "</h2>" + stateChip + "</div>" + officeSiteHtml(code) + "</header>"
             + '<ol class="ce-steps">'
             + step(1, s.pin, placing || gpsHere, "Pin at the door", "Where visitors are guided to.", pinState, pinBody)
             + step(2, s.route, route.active, "Walking route", "The way from a gate to the door. Record it on campus, or draw it.", route.chip, route.body)
@@ -1284,6 +1309,97 @@
             + (S.boundary.length ? '<div class="ce-inline"><button class="ce-textbtn is-danger" type="button" data-act="corner-clear">Remove all corners</button></div>' : "");
     }
 
+    /* ---------- Gate types and sites (GATE_TYPES.md) ---------- */
+
+    const GATE_USES = [["both", "In and out"], ["in", "Way in only"], ["out", "Way out only"]];
+
+    /** The sites the gates name, in gate order ("Old Site", "New Site"). */
+    function siteNames() {
+        const names = [];
+        S.gates.forEach(function (gate) {
+            const site = String(gate.site || "").trim();
+            if (site && !names.some(function (name) { return name.toLowerCase() === site.toLowerCase(); })) {
+                names.push(site);
+            }
+        });
+        return names;
+    }
+
+    function gateUseText(use) {
+        return use === "in" ? "way in only" : use === "out" ? "way out only" : "";
+    }
+
+    /** The controls under a gate: what it is for, and its site. */
+    function gateTypeHtml(gate) {
+        if (!S.gateTypes) {
+            return "";
+        }
+        const uses = '<div class="ce-seg" role="group" aria-label="What ' + esc(gate.name) + ' is for">' + GATE_USES.map(function (pair) {
+            const on = (gate.use || "both") === pair[0];
+            return '<button type="button" class="' + (on ? "is-on" : "") + '" aria-pressed="' + on + '" data-gate-use="' + esc(gate.id) + ":" + pair[0] + '">' + pair[1] + "</button>";
+        }).join("") + "</div>";
+        const site = '<label class="ce-field ce-gate-site" for="ceSite-' + esc(gate.id) + '">Site'
+            + '<input id="ceSite-' + esc(gate.id) + '" type="text" maxlength="60" list="ceSiteNames" placeholder="e.g. Old Site" autocomplete="off" data-gate-site="' + esc(gate.id) + '" value="' + esc(gate.site || "") + '"></label>';
+        // A way out no walkway reaches: the app can only point at it in a straight line.
+        let warn = "";
+        if (gate.use !== "in" && (hook("routes") || []).length && !(Number(hook("routesTouching", gate, START_GATE_RADIUS)) || 0)) {
+            warn = '<p class="ce-warn">No route starts or ends at this gate, so visitors are pointed to it in a straight line. Record a route or a crossing from here.</p>';
+        }
+        return uses + site + warn;
+    }
+
+    function setGateUse(id, use) {
+        const gate = S.gates.find(function (item) { return item.id === id; });
+        if (!gate || GATE_USES.every(function (pair) { return pair[0] !== use; }) || gate.use === use) {
+            return;
+        }
+        gate.use = use;
+        gateChange(gate, "Gate changed");
+        render();
+        toast(gate.name + (use === "both" ? " is for coming in and going out." : " is a " + gateUseText(use) + ".") + " Save map to keep it.");
+    }
+
+    function setGateSite(id, value) {
+        const gate = S.gates.find(function (item) { return item.id === id; });
+        const site = String(value || "").replace(/\s+/g, " ").trim().slice(0, 60);
+        if (!gate || site === (gate.site || "")) {
+            return;
+        }
+        // The same site typed again in other letters ("old site") joins the one already named.
+        const known = siteNames().find(function (name) { return name.toLowerCase() === site.toLowerCase(); });
+        const old = gate.site || "";
+        gate.site = known || site;
+        // A site renamed on its last gate: its offices follow it.
+        if (old && gate.site && !siteNames().some(function (name) { return name.toLowerCase() === old.toLowerCase(); })) {
+            Object.keys(S.officeSites).forEach(function (code) {
+                if ((S.officeSites[code] || "").toLowerCase() === old.toLowerCase()) {
+                    S.officeSites[code] = gate.site;
+                    change("site:" + code, "Site: " + officeName(code) + " → " + gate.site);
+                }
+            });
+        }
+        gateChange(gate, "Gate changed");
+        render();
+    }
+
+    /** The Site setting on an office's page: which site it is on, from the gates' sites. */
+    function officeSiteHtml(code) {
+        const names = siteNames();
+        if (!S.gateTypes || !names.length) {
+            return "";
+        }
+        const current = S.officeSites[code] || "";
+        const listed = names.some(function (name) { return name.toLowerCase() === current.toLowerCase(); });
+        return '<label class="ce-field ce-office-site" for="ceOfficeSite">Site'
+            + '<select id="ceOfficeSite"><option value="">Not set</option>'
+            + names.map(function (name) {
+                return '<option value="' + esc(name) + '"' + (name.toLowerCase() === current.toLowerCase() ? " selected" : "") + ">" + esc(name) + "</option>";
+            }).join("")
+            + (current && !listed ? '<option value="' + esc(current) + '" selected>' + esc(current) + " (no gate)</option>" : "")
+            + "</select></label>"
+            + '<p class="ce-step-note">The side of the campus it is on. Visitors are guided there through that site\'s way in.</p>';
+    }
+
     function gatesHtml() {
         if (!S.loaded) {
             return '<header class="ce-ph">' + back("Overview", "overview") + "<h2>Gates</h2></header>" + loadingHtml();
@@ -1302,6 +1418,7 @@
             return '<li class="ce-route"><i style="background:' + CampusMap.GATE_COLOR + '"></i><div><b>' + esc(gate.name) + "</b>"
                 + "<small>" + (gate.placed_by === "gps" ? "Placed by GPS" + (gate.accuracy_meters !== null ? " ±" + Math.round(gate.accuracy_meters) + " m" : "") : "Placed on the map")
                 + (starts ? " · start of " + plural(starts, "route", "routes") : "") + "</small>"
+                + gateTypeHtml(gate)
                 + '<div class="ce-inline"><button class="ce-textbtn" type="button" data-rename="' + esc(gate.id) + '" aria-label="Rename ' + esc(gate.name) + '">Rename</button>'
                 + '<button class="ce-textbtn is-danger" type="button" data-gate-remove="' + esc(gate.id) + '" aria-label="Remove ' + esc(gate.name) + '">Remove</button></div></div></li>';
         }).join("");
@@ -1322,12 +1439,20 @@
                 + '<button class="ofc-btn is-small" type="button" data-act="gate-place">' + ICON.pinBtn + "On the map</button>"
                 + '<button class="ofc-btn is-small is-quiet" type="button" data-act="gate-gps">' + ICON.gpsBtn + "Where I stand</button></div></div>";
         }
+        const sites = siteNames();
+        // Crossings between the sites, from the routes editor (campus_routes_editor.js).
+        const crossings = S.gateTypes && (sites.length > 1 || (Number(hook("routeCount", "")) || 0) > 0) ? hook("crossingsHtml") || "" : "";
         return '<header class="ce-ph">' + back("Overview", "overview")
             + '<div class="ce-title-row"><h2>Gates</h2>' + (S.gates.length ? '<span class="ofc-chip is-green">' + plural(S.gates.length, "gate", "gates") + "</span>" : '<span class="ofc-chip is-amber">None yet</span>') + "</div>"
-            + "<p>Where visitors come in. Routes start at a gate, and “Guide me out” leads back to one.</p></header>"
+            + "<p>Where visitors come in and go out. Routes start at a gate, and “Guide me out” leads back to one."
+            + (S.gateTypes ? " Mark a gate that is only a way in or only a way out: the app never sends a visitor out through a way in." : "") + "</p></header>"
+            + (!S.gateTypes && S.gates.length ? '<p class="ce-step-note">Ways in, ways out and sites need the database update gate_types_migration.sql.</p>' : "")
             + (rows ? '<ul class="ce-routes">' + rows + "</ul>" : '<p class="ce-empty">No gates yet.</p>')
+            + '<datalist id="ceSiteNames">' + sites.map(function (name) { return '<option value="' + esc(name) + '">'; }).join("") + "</datalist>"
             + (S.gates.length && !naming && !picking ? '<p class="ce-step-note">Drag a gate on the map to move it.</p>' : "")
-            + add;
+            + add
+            + (crossings ? '<div class="ce-group ce-crossings"><h3 class="ce-gh">Between the sites</h3>'
+                + '<p class="ce-step-note">The way from a gate of one site to a gate of the other, so the app can guide a visitor across to their next stop.</p>' + crossings + "</div>" : "");
     }
 
     screens.overview = overviewHtml;
@@ -1489,6 +1614,8 @@
                 longitude: S.mode.point[1],
                 placed_by: S.mode.placed_by,
                 accuracy_meters: S.mode.accuracy_meters,
+                use: "both",
+                site: "",
             };
             S.gates.push(gate);
             change("gate:" + gate.id, "Gate added: " + name);
@@ -1568,6 +1695,9 @@
             focusSoon("ceRename");
         } else if (data.renameSave) {
             renameGate(data.renameSave);
+        } else if (data.gateUse) {
+            const parts = data.gateUse.split(":");
+            setGateUse(parts[0], parts[1]);
         } else if (data.gateRemove) {
             const gate = S.gates.find(function (item) { return item.id === data.gateRemove; });
             if (gate) {
@@ -1594,11 +1724,28 @@
     }
 
     function onChange(event) {
-        hookAll("change", event.target, event);
+        const target = event.target;
+        if (target.dataset && target.dataset.gateSite) {
+            setGateSite(target.dataset.gateSite, target.value);
+        } else if (target.id === "ceOfficeSite" && S.code) {
+            const code = S.code;
+            if (target.value) {
+                S.officeSites[code] = target.value;
+            } else {
+                delete S.officeSites[code];
+            }
+            change("site:" + code, "Site: " + officeName(code) + " → " + (target.value || "not set"));
+            render();
+        } else {
+            hookAll("change", target, event);
+        }
     }
 
     function onKeyDown(event) {
-        if (event.key === "Enter" && event.target.id === "ceGateName") {
+        if (event.key === "Enter" && event.target.dataset && event.target.dataset.gateSite) {
+            event.preventDefault();
+            setGateSite(event.target.dataset.gateSite, event.target.value);
+        } else if (event.key === "Enter" && event.target.id === "ceGateName") {
             event.preventDefault();
             actions["gate-add"]();
         } else if (event.key === "Enter" && event.target.id === "ceRename") {
@@ -1704,6 +1851,7 @@
         inBoundary: inBoundary,
         metersOutside: metersOutside,
         nearestGate: nearestGate,
+        siteNames: siteNames,
         setOfficePin: setOfficePin,
         saveMap: saveMap,
         isDirty: isDirty,
