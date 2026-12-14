@@ -108,7 +108,7 @@ attention.
 
 ## The staff maps (Security and Admin)
 
-Visitor Monitoring, the admin's Route Analytics map, and Campus Map setup share these
+Visitor Monitoring, the admin's Walking routes map (Reports), and Campus Map setup share these
 features (`phone_tracker/campus_map.js`):
 
 - **Zoom down to level 22**, about 4 cm of ground per screen pixel, in half steps. The map is
@@ -117,7 +117,7 @@ features (`phone_tracker/campus_map.js`):
   gets OpenStreetMap images instead; past zoom 19 those are enlarged and look soft.
 - **Full view:** the expand button under the zoom buttons fills the browser window. Visitor
   Monitoring keeps its visitor panel, and Campus Map setup keeps its tools beside the map.
-  Press the button again or **Esc** to return. On Route Analytics the mouse wheel zooms only
+  Press the button again or **Esc** to return. On Walking routes the mouse wheel zooms only
   in full view, so it never hijacks page scrolling. For no browser bars at all, also press F11.
 - **Scale bar** in meters and feet (bottom right), for judging distances such as the 3 m
   arrival rule.

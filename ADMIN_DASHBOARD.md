@@ -52,12 +52,39 @@ on, Remove. **Add person** asks for the role first; **Several at once** is below
 - **Reports:** today, this week, this month or this quarter, each compared with the same stretch
   before (`admin_report.php`): visits, average visit, requests answered in time, visitors who didn't
   come; **What stands out** (plain sentences); visits per day with a table view; offices with their
-  answer times; why people visit; the busiest hours; the walking routes map. Export: a report to
+  answer times; why people visit; the busiest hours; **Walking routes** (below). Export: a report to
   print or save as PDF, Excel, or CSV (`admin_analytics.php`, as before).
 - **Campus map:** a setup checklist (boundary, gates, office pins, routes, directions inside) with
   a table per office, above the same map editor as before.
 - **Menu:** the features below, Account security, Refresh, **Reset visitor data** (moved here from
   the analytics page so it isn't tapped by mistake), Sign out.
+
+## Walking routes
+
+Reports › **Walking routes** (`admin_route_analytics.php`, `route_walks_service.php`) shows where
+tracked visitors really walked after the gate scan, for the chosen period and, if chosen, one
+office:
+
+- **The map:** each visit is one blue line drawn through the GPS readings its phone sent (the
+  dots), with the corners rounded. Nothing is moved onto a path or a grid, so where walks overlap
+  the blue gets darker. A part with no reading for over 2 minutes while the visitor moved more
+  than 15 m, or a jump of over 120 m between two readings, is dotted: the way there is unknown.
+  Readings off by more than 50 m and readings outside the campus boundary are left out, and a
+  reading the phone repeated while the visitor stood still is drawn once. Pointing at (or
+  tapping) a walk picks it out. **Show the Campus map routes** adds the routes drawn in Campus
+  map, dashed grey, to compare. The map draws the latest 400 walks; the numbers count them all.
+  Only the office shown (or the busiest) and the gates the walks used are named on the map; the
+  other pins show their names on hover.
+- **Numbers:** visits tracked, how many reached their office ("I'm here" or a GPS arrival), the
+  typical (median) time from the gate scan to the office with the fastest and slowest, and the
+  median GPS accuracy.
+- **Where visitors went:** a card per office with its visits, arrivals, gate-to-office time,
+  building, and the length of its Campus map route (the shortest from a way-in gate). Choosing a
+  card shows only that office's walks. Offices with no tracked visits are listed by name.
+- **Gates:** how many walks started (In) or ended (Out) within 60 m of each gate, counting only
+  the directions the gate allows ("—" where it doesn't).
+
+The map shows no names or times.
 
 ## The nine additions
 

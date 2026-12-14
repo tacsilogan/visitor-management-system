@@ -5612,114 +5612,14 @@ button.admin-stat-card:hover {
     display: none;
 }
 
-.analytics-route-legend {
-    margin-top: 8px;
-}
-
-.analytics-route-legend i {
-    width: 16px;
-    height: 5px;
-    border-radius: 999px;
-    opacity: 1;
-}
-
-.analytics-route-legend i.is-low {
-    background: #5b9bf0;
-    opacity: 1;
-}
-
-.analytics-route-legend i.is-medium {
-    background: #f0a01c;
-    opacity: 1;
-}
-
-.analytics-route-legend i.is-high {
-    background: #e2471d;
-    opacity: 1;
-}
-
 .analytics-route-destinations h3 {
     margin: 0 0 10px;
     color: #26313f;
     font-size: 12px;
 }
 
-#routeDestinationList {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-
-.analytics-route-destination {
-    display: flex;
-    width: 100%;
-    padding: 10px;
-    flex-direction: column;
-    gap: 4px;
-    border: 1px solid #dce3eb;
-    border-radius: 8px;
-    background: #f8fafc;
-    color: inherit;
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
-}
-
-.analytics-route-destination:hover,
-.analytics-route-destination.is-active {
-    border-color: #377fec;
-    background: #f2f7ff;
-}
-
-.analytics-route-destination strong {
-    color: #283441;
-    font-size: 10px;
-}
-
-.analytics-route-destination span {
-    color: #737d89;
-    font-size: 9px;
-}
-
-.analytics-route-bar {
-    height: 5px;
-    border-radius: 999px;
-    background: #e3e8ee;
-    overflow: hidden;
-}
-
-.analytics-route-bar i {
-    display: block;
-    height: 100%;
-    border-radius: inherit;
-    background: #377fec;
-}
-
-.analytics-route-bar.is-gate i {
-    background: #159969;
-}
-
-.analytics-route-destination.is-static {
-    cursor: default;
-}
-
-.analytics-route-destination.is-static:hover {
-    border-color: #dce3eb;
-    background: #f8fafc;
-}
-
-.analytics-route-destination .analytics-route-walk {
-    color: #0755b5;
-}
-
 .analytics-route-destinations .analytics-route-subheading {
     margin-top: 16px;
-}
-
-#routeGateList {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
 }
 
 .analytics-route-hint {
@@ -19066,13 +18966,460 @@ body[data-adm-view="campus"]:has(.ce-savebar:not([hidden])) .office-toast[popove
     font-size: 11.5px;
 }
 
-/* The route map sheet: the old Visitor Analytics parts in a wide panel. */
+/* Walking routes (admin.js): each visit's real walk through its GPS readings, the offices
+   visitors went to and the gates they used. Wider than the other sheets, for the map. */
+.office-page dialog.ofc-sheet.adm-routes-sheet {
+    width: min(1040px, calc(100vw - 32px));
+}
+
 .adm-routes .analytics-route-layout {
     grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+    align-items: start;
 }
 
 .adm-routes .analytics-route-map {
-    height: 360px;
+    height: 380px;
+}
+
+.adm-routes .analytics-route-map-wrap.is-map-expanded .analytics-route-map {
+    height: 100%;
+}
+
+.adm-routes .rw-intro {
+    max-width: 780px;
+    margin: 0;
+    color: var(--ofc-text);
+    font-size: 13.5px;
+    line-height: 1.55;
+}
+
+.adm-routes .rw-intro b {
+    color: var(--ofc-ink);
+}
+
+.adm-routes .rw-tiles {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.adm-routes .rw-tile {
+    min-width: 0;
+    padding: 10px 12px;
+    border: 1px solid var(--ofc-line);
+    border-radius: 12px;
+    background: #ffffff;
+}
+
+.adm-routes .rw-tile-key {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--ofc-muted);
+    font-size: 12.5px;
+    font-weight: 500;
+    line-height: 1.3;
+}
+
+.adm-routes .rw-tile-key i {
+    display: grid;
+    width: 26px;
+    height: 26px;
+    flex: none;
+    place-items: center;
+    border-radius: 8px;
+    background: var(--ofc-blue-soft);
+    color: var(--ofc-blue);
+}
+
+.adm-routes .rw-tile-key svg {
+    width: 15px;
+    height: 15px;
+    stroke-width: 2;
+}
+
+.adm-routes .rw-tile strong {
+    display: block;
+    margin-top: 8px;
+    color: var(--ofc-ink);
+    font-size: 21px;
+    font-weight: 700;
+    line-height: 1.1;
+}
+
+.adm-routes .rw-tile strong small {
+    color: var(--ofc-text);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.adm-routes .rw-tile-note {
+    display: block;
+    margin-top: 4px;
+    color: var(--ofc-muted);
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.adm-routes .rw-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    margin-bottom: 8px;
+}
+
+.adm-routes .rw-pick {
+    display: flex;
+    min-width: 0;
+    max-width: 100%;
+    align-items: center;
+    gap: 8px;
+    color: var(--ofc-muted);
+    font-size: 13px;
+}
+
+.adm-routes .rw-pick select {
+    width: auto;
+    min-width: 0;
+    max-width: 100%;
+    padding: 6px 10px;
+    border: 1px solid var(--ofc-line);
+    border-radius: 9px;
+    background-color: #ffffff;
+    color: var(--ofc-ink);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.adm-routes .rw-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--ofc-text);
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.adm-routes .rw-switch input {
+    position: relative;
+    width: 34px;
+    height: 20px;
+    flex: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: #c5ccd6;
+    cursor: pointer;
+    transition: background-color 0.15s;
+    appearance: none;
+}
+
+.adm-routes .rw-switch input::after {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+    content: "";
+    transition: transform 0.15s;
+}
+
+.adm-routes .rw-switch input:checked {
+    background: var(--ofc-blue);
+}
+
+.adm-routes .rw-switch input:checked::after {
+    transform: translateX(14px);
+}
+
+.adm-routes .rw-switch input:focus-visible {
+    outline: 2px solid var(--ofc-blue);
+    outline-offset: 2px;
+}
+
+.adm-routes .rw-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 16px;
+    margin-top: 10px;
+    color: var(--ofc-text);
+    font-size: 12.5px;
+}
+
+.adm-routes .rw-legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+}
+
+.adm-routes .rw-legend i {
+    display: inline-block;
+    width: 26px;
+    flex: none;
+}
+
+.adm-routes .rw-legend i.is-walk,
+.adm-routes .rw-legend i.is-overlap {
+    height: 4px;
+    border-radius: 999px;
+    background: #1b64be;
+}
+
+.adm-routes .rw-legend i.is-walk {
+    opacity: 0.5;
+}
+
+.adm-routes .rw-legend i.is-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #0e3d7e;
+    box-shadow: 0 0 0 1.5px #ffffff, 0 0 0 2.5px #c9d3e0;
+}
+
+.adm-routes .rw-legend i.is-gap {
+    border-top: 3px dotted #1b64be;
+}
+
+.adm-routes .rw-legend i.is-route {
+    border-top: 2.5px dashed #6b7686;
+}
+
+.adm-routes .rw-caption {
+    margin: 8px 0 0;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--ofc-bg);
+    color: var(--ofc-text);
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.adm-routes .rw-caption b {
+    color: var(--ofc-ink);
+}
+
+.adm-wide-sheet .adm-routes .analytics-route-destinations h3 {
+    margin: 0;
+    font-size: 15px;
+}
+
+.adm-wide-sheet .adm-routes .analytics-route-destinations h3.analytics-route-subheading {
+    margin: 20px 0 6px;
+}
+
+.adm-routes .rw-hint {
+    margin: 2px 0 10px;
+    color: var(--ofc-muted);
+    font-size: 12px;
+}
+
+#routeDestinationList {
+    display: grid;
+    gap: 8px;
+}
+
+.office-page .adm-routes button.rw-dest {
+    display: block;
+    width: 100%;
+    margin: 0;
+    padding: 12px 14px;
+    border: 1px solid var(--ofc-line);
+    border-radius: 12px;
+    background: #ffffff;
+    color: var(--ofc-text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.office-page .adm-routes button.rw-dest:hover {
+    border-color: #9dbbe5;
+}
+
+.office-page .adm-routes button.rw-dest.is-active {
+    border-color: var(--ofc-blue);
+    box-shadow: 0 0 0 2px var(--ofc-blue-soft);
+}
+
+.adm-routes .rw-dest-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.adm-routes .rw-dest-top b {
+    color: var(--ofc-ink);
+    font-size: 14px;
+}
+
+.adm-routes .rw-dest-top em {
+    color: var(--ofc-ink);
+    font-size: 13px;
+    font-style: normal;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.adm-routes .rw-dest-place {
+    display: block;
+    color: var(--ofc-muted);
+    font-size: 12px;
+}
+
+.adm-routes .rw-fact {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 4px;
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+.adm-routes .rw-dest-top + .rw-fact,
+.adm-routes .rw-dest-place + .rw-fact {
+    margin-top: 8px;
+}
+
+.adm-routes .rw-fact > span:first-child {
+    flex: none;
+    color: var(--ofc-muted);
+}
+
+.adm-routes .rw-fact > span:last-child {
+    text-align: right;
+}
+
+.adm-routes .rw-fact b {
+    color: var(--ofc-ink);
+    font-weight: 600;
+}
+
+.adm-routes .rw-bar {
+    display: block;
+    height: 6px;
+    margin-top: 8px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: var(--ofc-bg);
+}
+
+.adm-routes .rw-bar i {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--ofc-blue);
+}
+
+.adm-routes .rw-quiet {
+    margin: 8px 0 0;
+    color: var(--ofc-muted);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.adm-routes .rw-gates {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+.adm-routes .rw-gates th,
+.adm-routes .rw-gates td {
+    padding: 8px 6px;
+    color: var(--ofc-ink);
+    font-weight: 600;
+    text-align: right;
+    white-space: nowrap;
+}
+
+.adm-routes .rw-gates thead th {
+    padding-top: 0;
+    color: var(--ofc-muted);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.adm-routes .rw-gates tbody th,
+.adm-routes .rw-gates tbody td {
+    border-top: 1px solid var(--ofc-line);
+}
+
+.adm-routes .rw-gates th:first-child {
+    padding-left: 0;
+    text-align: left;
+}
+
+.adm-routes .rw-gates tbody th {
+    font-weight: 500;
+    white-space: normal;
+}
+
+.adm-routes .rw-muted {
+    color: var(--ofc-muted);
+    font-weight: 400;
+}
+
+.adm-routes .rw-chip {
+    display: table;
+    margin-top: 3px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: var(--ofc-gray-bg);
+    color: var(--ofc-text);
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.adm-routes .rw-chip.is-in {
+    background: var(--ofc-green-bg);
+    color: var(--ofc-green);
+}
+
+.adm-routes .rw-chip.is-out {
+    background: var(--ofc-red-bg);
+    color: var(--ofc-red);
+}
+
+.adm-routes .rw-foot {
+    margin: 0;
+    padding-top: 12px;
+    border-top: 1px solid var(--ofc-line);
+    color: var(--ofc-muted);
+    font-size: 12px;
+    line-height: 1.55;
+}
+
+/* A walk or a Campus map route pointed at on the map. */
+.leaflet-tooltip.rw-tip {
+    padding: 8px 10px;
+    border-radius: 10px;
+    box-shadow: 0 4px 14px rgba(20, 35, 55, 0.2);
+    color: var(--ofc-text, #2b3646);
+    font-family: var(--font-ui);
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+.leaflet-tooltip.rw-tip b {
+    color: var(--ofc-ink, #142033);
+}
+
+.leaflet-tooltip.rw-tip small {
+    display: block;
+    max-width: 260px;
+    color: var(--ofc-muted, #667085);
+    font-size: 11.5px;
+    white-space: normal;
 }
 
 /* A third, safer choice in the system's confirmation dialog (dialogs.js altLabel). */
@@ -19328,7 +19675,24 @@ body[data-adm-view="campus"]:has(.ce-savebar:not([hidden])) .office-toast[popove
     }
 
     .adm-routes .analytics-route-layout {
-        grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+        grid-template-columns: minmax(0, 1.75fr) minmax(270px, 1fr);
+    }
+
+    .adm-routes .analytics-route-map {
+        height: 430px;
+    }
+
+    .adm-routes .rw-tiles {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 12px;
+    }
+
+    .adm-routes .rw-tile {
+        padding: 12px 14px;
+    }
+
+    .adm-routes .rw-tile strong {
+        font-size: 24px;
     }
 }
 
@@ -19431,7 +19795,7 @@ body[data-adm-view="campus"]:has(.ce-savebar:not([hidden])) .office-toast[popove
     }
 
     .adm-routes .analytics-route-map {
-        height: 300px;
+        height: 340px;
     }
 
     .adm-wz-map {

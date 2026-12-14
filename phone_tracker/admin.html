@@ -7,7 +7,7 @@
     <title>ISATU Admin Dashboard</title>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
     <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.css">
-    <link rel="stylesheet" href="style.css?v=20261212-2">
+    <link rel="stylesheet" href="style.css?v=20261214-1">
 </head>
 <!-- The Admin dashboard (2026-11-22): the same menu and look as the Office Personnel and Security
      pages (style.css "ofc-" parts), with the admin's own parts ("adm-"). admin.js runs it. -->
@@ -258,7 +258,7 @@
                         <h2 id="admRoutesTitle">Walking routes</h2>
                         <button class="ofc-btn is-small" type="button" data-open="routes">Open route map</button>
                     </div>
-                    <p class="ofc-note">The paths visitors walk most, by destination and entry gate, from consent-based GPS routes.</p>
+                    <p class="ofc-note">Where visitors really walked after the gate scan, by office and gate, from the GPS they agreed to share.</p>
                 </section>
             </section>
 
@@ -386,7 +386,7 @@
 
     <!-- Every panel (office, person, visit, add person, setup...) is built by admin.js in this one sheet
          pattern; the route map keeps its own, because its map is created once. -->
-    <dialog class="ofc-sheet is-drawer adm-wide-sheet" id="admRoutesSheet" aria-labelledby="admRoutesSheetTitle">
+    <dialog class="ofc-sheet is-drawer adm-wide-sheet adm-routes-sheet" id="admRoutesSheet" aria-labelledby="admRoutesSheetTitle">
         <header class="ofc-sheet-head">
             <div>
                 <h2 id="admRoutesSheetTitle">Walking routes</h2>
@@ -394,42 +394,47 @@
             </div>
             <button class="ofc-x" type="button" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
         </header>
-        <div class="ofc-sheet-body adm-legacy adm-routes">
-            <label class="ofc-field"><span>Destination</span><select id="routeOfficeFilter"><option value="">All destinations</option></select></label>
-                    <p class="admin-message is-error" id="routeAnalyticsError" role="alert" hidden></p>
-                    <p class="analytics-inline-empty analytics-route-hint" id="routeCampusHint" hidden>
-                        The campus boundary is not set yet, so routes outside ISATU are included.
-                        Draw it in <a href="#campus" data-open-campus>Campus Map</a> to analyse only the campus.
-                    </p>
-                    <div class="analytics-location-metrics" id="routeAnalyticsMetrics"></div>
-                    <div class="analytics-route-layout">
-                        <div>
-                            <div class="analytics-route-map-wrap">
-                                <div class="analytics-route-map" id="routeAnalyticsMap" aria-label="Map of the paths visitors walk most often"></div>
-                                <div class="analytics-route-empty" id="routeAnalyticsEmpty" hidden>
-                                    No visitor routes were recorded for this period.
-                                </div>
-                            </div>
-                            <div class="analytics-heat-legend analytics-route-legend" aria-label="Path usage legend">
-                                <span>Path usage</span>
-                                <span><i class="is-low"></i>Low</span>
-                                <span><i class="is-medium"></i>Medium</span>
-                                <span><i class="is-high"></i>High</span>
-                            </div>
-                        </div>
-                        <div class="analytics-route-destinations">
-                            <h3>Routes by destination</h3>
-                            <div id="routeDestinationList"></div>
-                            <div class="analytics-inline-empty" id="routeDestinationEmpty" hidden>
-                                Destinations will appear after tracked visitors walk to an office.
-                            </div>
-                            <h3 class="analytics-route-subheading">Entry gates</h3>
-                            <div id="routeGateList"></div>
-                            <div class="analytics-inline-empty" id="routeGateEmpty" hidden>
-                                Add gates in <a href="#campus" data-open-campus>Campus Map</a> to see which entrance visitors prefer.
-                            </div>
+        <!-- Each tracked visit's real walk, through the GPS readings its phone sent (admin.js, Walking
+             routes; route_walks_service.php). Nothing is moved onto a path or a grid. -->
+        <div class="ofc-sheet-body adm-routes">
+            <p class="rw-intro">Where visitors really walked after the gate scan. Each line is one visit, drawn through the GPS readings its phone sent (the dots), with nothing moved or guessed. Where several walks overlap, the blue gets <b>darker</b>.</p>
+            <p class="admin-message is-error" id="routeAnalyticsError" role="alert" hidden></p>
+            <p class="analytics-inline-empty analytics-route-hint" id="routeCampusHint" hidden>
+                The campus boundary is not set yet, so walks outside ISATU are included.
+                Draw it in <a href="#campus" data-open-campus>Campus Map</a> to show only the campus.
+            </p>
+            <div class="rw-tiles" id="routeAnalyticsMetrics"></div>
+            <div class="analytics-route-layout">
+                <div>
+                    <div class="rw-tools">
+                        <label class="rw-pick"><span>Showing</span><select id="routeOfficeFilter"><option value="">All destinations</option></select></label>
+                        <label class="rw-switch"><input type="checkbox" id="routeShowPaths"><span>Show the Campus map routes</span></label>
+                    </div>
+                    <div class="analytics-route-map-wrap">
+                        <div class="analytics-route-map" id="routeAnalyticsMap" aria-label="Map of the walks visitors made"></div>
+                        <div class="analytics-route-empty" id="routeAnalyticsEmpty" hidden>
+                            No visitor walks were recorded for this period.
                         </div>
                     </div>
+                    <div class="rw-legend" id="routeLegend" aria-label="Map key"></div>
+                    <p class="rw-caption" id="routeCaption"></p>
+                </div>
+                <div class="analytics-route-destinations">
+                    <h3>Where visitors went</h3>
+                    <p class="rw-hint">Choose an office to see only its visits on the map.</p>
+                    <div id="routeDestinationList"></div>
+                    <div class="analytics-inline-empty" id="routeDestinationEmpty" hidden>
+                        Offices will appear after tracked visitors walk to one.
+                    </div>
+                    <p class="rw-quiet" id="routeQuietOffices" hidden></p>
+                    <h3 class="analytics-route-subheading">Gates</h3>
+                    <table class="rw-gates" id="routeGateList"></table>
+                    <div class="analytics-inline-empty" id="routeGateEmpty" hidden>
+                        Add gates in <a href="#campus" data-open-campus>Campus Map</a> to see which ones visitors use.
+                    </div>
+                </div>
+            </div>
+            <p class="rw-foot" id="routeFoot"></p>
         </div>
     </dialog>
 
@@ -514,7 +519,7 @@
     <script src="dialogs.js?v=20261122-1"></script>
     <script src="auth_ui.js?v=20261003-1"></script>
     <script src="account_security.js?v=20261107-3"></script>
-    <script src="campus_map.js?v=20261005-2"></script>
+    <script src="campus_map.js?v=20261214-1"></script>
     <script src="gps_filter.js?v=20261012-1"></script>
     <script src="campus_gps.js?v=20261012-1"></script>
     <script src="campus_setup.js?v=20261212-2"></script>
@@ -522,6 +527,6 @@
     <script src="campus_photo_editor.js?v=20261211-1"></script>
     <script src="campus_inside_editor.js?v=20261211-2"></script>
     <script src="campus_trip.js?v=20261212-2"></script>
-    <script src="admin.js?v=20261211-2"></script>
+    <script src="admin.js?v=20261214-1"></script>
 </body>
 </html>

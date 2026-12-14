@@ -50,7 +50,7 @@
         activity: { cat: "all", days: 7, userId: 0, userName: "", entries: [], nextBefore: null, loaded: false, request: 0 },
         security: null,
         report: { period: "month", data: null, request: 0 },
-        routes: { office: "", data: null, map: null, layer: null, campusLayer: null, campus: null, campusStale: false, fittedKey: "" },
+        routes: { office: "", data: null, request: 0, map: null, layer: null, renderer: null, campusLayer: null, campus: null, campusStale: false, fittedKey: "", showPaths: false, highlighted: null },
         searchTimer: 0,
         searchRequest: 0,
         toastTimer: 0,
@@ -3103,9 +3103,20 @@
         });
     }
 
-    /* ---------- Walking routes (the route map, as on the old Visitor Analytics page) ---------- */
+    /* ---------- Walking routes: each tracked visit's real walk (route_walks_service.php) ---------- */
 
     const routeState = S.routes;
+    const WALK_COLOR = "#1b64be";
+    const WALK_DOT_COLOR = "#0e3d7e";
+    const CAMPUS_ROUTE_COLOR = "#6b7686";
+    const ROUTE_PERIODS = { today: "Today", week: "This week", month: "This month", quarter: "This quarter" };
+    const GATE_USES = { both: ["In & out", ""], in: ["Way in only", "is-in"], out: ["Way out only", "is-out"] };
+    const ROUTE_TILE_ICONS = {
+        walk: '<circle cx="13" cy="4" r="2"/><path d="M9 20l2-6 3 3v4M8 11l3-3 3 1 2 3h3M11 8l-1 5"/>',
+        check: '<path d="M20 6 9 17l-5-5"/>',
+        clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+        target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3"/>',
+    };
 
     function formatDistance(meters) {
         const value = Number(meters || 0);
@@ -3115,70 +3126,286 @@
         return value < 1000 ? Math.round(value) + " m" : (value / 1000).toFixed(1) + " km";
     }
 
-    function routeUsageColor(ratio) {
-        if (ratio >= 0.67) {
-            return "#e2471d";
+    /** "0.8 min", "12 min", "1 h 5 min"; a dash when there is no time. */
+    function walkMinutes(minutes) {
+        if (minutes === null || minutes === undefined) {
+            return "—";
         }
-        return ratio >= 0.34 ? "#f0a01c" : "#5b9bf0";
+        const value = Number(minutes);
+        return value < 10 ? Math.round(value * 10) / 10 + " min" : durationText(value);
     }
 
-    function officeName(code) {
+    /** "1.2–3.5 min", or "8 min – 1 h 5 min" when the units differ. */
+    function walkMinutesRange(fastest, slowest) {
+        const from = walkMinutes(fastest);
+        const to = walkMinutes(slowest);
+        return /^[\d.]+ min$/.test(from) && /^[\d.]+ min$/.test(to) ? from.replace(" min", "") + "–" + to : from + " – " + to;
+    }
+
+    function routeOfficeLabel(code) {
+        const rows = (routeState.data && routeState.data.destinations) || [];
+        const row = rows.find(function (item) { return item.code === code; });
+        if (row) {
+            return row.label;
+        }
         const office = officeByCode(code);
         return office ? office.name : code;
     }
 
     function renderRouteMetrics(summary) {
         const data = summary || {};
-        const routes = Number(data.routes || 0);
-        const busiest = Number(data.busiest_segment_visitors || 0);
-        byId("routeAnalyticsMetrics").innerHTML = [
-            ["Routes analyzed", routes, "is-blue"],
-            ["Avg. walking distance", formatDistance(data.average_distance_meters), "is-green"],
-            ["Routes on busiest path", routes > 0 ? Math.round((busiest / routes) * 100) + "%" : "—", "is-orange"],
-            ["GPS points used", Number(data.points_used || 0), "is-purple"],
-        ].map(function (metric) {
-            return '<div class="analytics-location-metric ' + metric[2] + '"><strong>' + esc(metric[1]) + "</strong><span>" + esc(metric[0]) + "</span></div>";
+        const visits = Number(data.visits || 0);
+        const median = data.median_minutes;
+        const hasTime = median !== null && median !== undefined;
+        const spread = hasTime && Number(data.slowest_minutes) > Number(data.fastest_minutes);
+        const accuracy = data.accuracy_meters;
+        const tiles = [
+            ["walk", "Visits tracked", esc(visits.toLocaleString()), "visitors who shared their location"],
+            ["check", "Reached their office", visits ? esc(Number(data.reached || 0).toLocaleString()) + " <small>of " + esc(visits.toLocaleString()) + "</small>" : "—",
+                "tapped “I’m here”, or the GPS saw them arrive"],
+            ["clock", "Typical time to the office", esc(walkMinutes(median)),
+                !hasTime ? "no arrivals recorded yet" : "from the gate scan" + (spread ? " · fastest " + walkMinutes(data.fastest_minutes) + ", slowest " + walkMinutes(data.slowest_minutes) : "")],
+            ["target", "GPS accuracy", accuracy === null || accuracy === undefined ? "—" : "±" + esc(accuracy) + " m",
+                accuracy === null || accuracy === undefined ? "no readings yet" : "half the readings were this close or closer, so a walk can wobble a few metres"],
+        ];
+        byId("routeAnalyticsMetrics").innerHTML = tiles.map(function (tile) {
+            return '<div class="rw-tile"><span class="rw-tile-key"><i>' + icon(ROUTE_TILE_ICONS[tile[0]]) + "</i>" + esc(tile[1]) + "</span>"
+                + "<strong>" + tile[2] + '</strong><span class="rw-tile-note">' + esc(tile[3]) + "</span></div>";
         }).join("");
     }
 
-    function describeWalkToOffice(item) {
-        if (!item.has_pin) {
-            return "Place this office's pin in Campus map to measure the walk to it.";
-        }
-        const arrivals = Number(item.arrivals || 0);
-        if (arrivals === 0) {
-            return "No tracked visitor reached the office pin yet.";
-        }
-        const walked = Number(item.average_walk_to_office_meters || 0);
-        const direct = Number(item.average_direct_meters || 0);
-        const detour = direct > 0 ? " (" + (walked / direct).toFixed(1) + "× the direct distance)" : "";
-        return "To office: " + formatDistance(walked) + detour + " · " + Number(item.average_minutes_to_office || 0) + " min · " + plural(arrivals, "arrival", "arrivals");
+    function renderRouteLegend(summary) {
+        const data = summary || {};
+        byId("routeLegend").innerHTML = '<span><i class="is-walk"></i>One visit’s walk</span>'
+            + '<span><i class="is-overlap"></i>Darker: several walks overlap</span>'
+            + '<span><i class="is-dot"></i>A GPS reading</span>'
+            + (Number(data.gaps || 0) > 0 ? '<span><i class="is-gap"></i>A gap in the readings: the way between is unknown</span>' : "")
+            + (routeState.showPaths ? '<span><i class="is-route"></i>Route drawn in Campus map</span>' : "");
     }
 
-    function renderRouteDestinations(destinations) {
-        const rows = Array.isArray(destinations) ? destinations : [];
-        const maxRoutes = rows.reduce(function (max, item) { return Math.max(max, Number(item.routes || 0)); }, 0);
+    function renderRouteCaption(summary) {
+        const data = summary || {};
+        const visits = Number(data.visits || 0);
+        const drawn = Number(data.walks_drawn || 0);
+        const caption = byId("routeCaption");
+        caption.hidden = visits === 0;
+        if (visits === 0) {
+            caption.textContent = "";
+            return;
+        }
+        const shown = drawn < visits ? "The latest " + drawn.toLocaleString() + " of " + plural(visits, "walk", "walks") + " shown." : plural(visits, "walk", "walks") + " shown.";
+        const every = Number(data.reading_seconds || 0);
+        caption.innerHTML = "<b>" + esc(shown) + "</b> "
+            + (every > 0 ? esc("Phones sent a reading about every " + plural(every, "second", "seconds") + ", so the line between two dots is the shortest way between them, with the corners rounded. ") : "")
+            + "Point at or tap a walk to pick it out.";
+    }
+
+    function renderRouteDestinations(data) {
+        const rows = Array.isArray(data.destinations) ? data.destinations : [];
+        const most = rows.reduce(function (max, item) { return Math.max(max, Number(item.visits || 0)); }, 1);
         byId("routeDestinationList").innerHTML = rows.map(function (item) {
-            const routes = Number(item.routes || 0);
-            return '<button type="button" class="analytics-route-destination' + (item.code === routeState.office ? " is-active" : "") + '" data-route-office="' + esc(item.code || "") + '">'
-                + "<strong>" + esc(item.label || officeName(item.code) || "Unknown destination") + "</strong>"
-                + "<span>" + esc(plural(routes, "route", "routes") + " · avg " + formatDistance(item.average_distance_meters) + " walked") + "</span>"
-                + '<span class="analytics-route-walk">' + esc(describeWalkToOffice(item)) + "</span>"
-                + '<div class="analytics-route-bar"><i style="width:' + (maxRoutes > 0 ? Math.round((routes / maxRoutes) * 100) : 0) + '%"></i></div></button>';
+            const visits = Number(item.visits || 0);
+            const chosen = item.code === data.office;
+            const hasTime = item.median_minutes !== null && item.median_minutes !== undefined;
+            const time = !hasTime ? "—" : "about <b>" + esc(walkMinutes(item.median_minutes)) + "</b>"
+                + (Number(item.slowest_minutes) > Number(item.fastest_minutes) ? " (" + esc(walkMinutesRange(item.fastest_minutes, item.slowest_minutes)) + ")" : "");
+            const route = item.route
+                ? '<span class="rw-fact"><span>Route on Campus map</span><span><b>' + esc(formatDistance(item.route.meters)) + "</b>" + (item.route.from ? " from " + esc(item.route.from) : "") + "</span></span>"
+                : "";
+            return '<button type="button" class="rw-dest' + (chosen ? " is-active" : "") + '" data-route-office="' + esc(item.code) + '" aria-pressed="' + chosen + '">'
+                + '<span class="rw-dest-top"><b>' + esc(item.label || routeOfficeLabel(item.code)) + "</b><em>" + esc(plural(visits, "visit", "visits")) + "</em></span>"
+                + (item.building ? '<span class="rw-dest-place">' + esc(item.building) + "</span>" : "")
+                + '<span class="rw-fact"><span>Reached the office</span><span><b>' + esc(Number(item.reached || 0) + " of " + visits) + "</b></span></span>"
+                + '<span class="rw-fact"><span>Gate to office</span><span>' + time + "</span></span>"
+                + route
+                + '<span class="rw-bar" aria-hidden="true"><i style="width:' + Math.round((visits / most) * 100) + '%"></i></span></button>';
         }).join("");
         byId("routeDestinationEmpty").hidden = rows.length > 0;
+        const quiet = Array.isArray(data.quiet_offices) ? data.quiet_offices : [];
+        byId("routeQuietOffices").hidden = quiet.length === 0;
+        byId("routeQuietOffices").textContent = quiet.length ? "No tracked visits: " + quiet.join(", ") + "." : "";
     }
 
-    function renderRouteGates(gates, routes) {
+    function renderRouteGates(gates, visits) {
         const rows = Array.isArray(gates) ? gates : [];
-        byId("routeGateList").innerHTML = rows.map(function (gate) {
-            const entries = Number(gate.entries || 0);
-            const exits = Number(gate.exits || 0);
-            return '<div class="analytics-route-destination is-static"><strong>' + esc(gate.name) + "</strong><span>"
-                + esc(entries + " entr" + (entries === 1 ? "y" : "ies") + (routes > 0 ? " (" + Math.round((entries / routes) * 100) + "%)" : "") + " · " + plural(exits, "exit", "exits"))
-                + '</span><div class="analytics-route-bar is-gate"><i style="width:' + (routes > 0 ? Math.round((entries / routes) * 100) : 0) + '%"></i></div></div>';
-        }).join("");
+        const cell = function (count, allowed) {
+            if (!allowed) {
+                return '<td><span class="rw-muted" aria-hidden="true">—</span><span class="sr-only">Not allowed at this gate</span></td>';
+            }
+            const value = Number(count || 0);
+            return "<td>" + esc(value.toLocaleString()) + (visits > 0 && value > 0 ? ' <span class="rw-muted">' + Math.round((value / visits) * 100) + "%</span>" : "") + "</td>";
+        };
+        const table = byId("routeGateList");
+        table.hidden = rows.length === 0;
+        table.innerHTML = rows.length === 0 ? "" : '<thead><tr><th scope="col">Gate</th><th scope="col">In</th><th scope="col">Out</th></tr></thead><tbody>'
+            + rows.map(function (gate) {
+                const use = GATE_USES[gate.use] || GATE_USES.both;
+                return '<tr><th scope="row">' + esc(gate.name) + '<span class="rw-chip ' + use[1] + '">' + use[0] + "</span></th>"
+                    + cell(gate.entries, gate.use !== "out") + cell(gate.exits, gate.use !== "in") + "</tr>";
+            }).join("") + "</tbody>";
         byId("routeGateEmpty").hidden = rows.length > 0;
+    }
+
+    function renderRouteOfficeFilter(data) {
+        const rows = Array.isArray(data.destinations) ? data.destinations : [];
+        const select = byId("routeOfficeFilter");
+        let options = '<option value="">All destinations</option>' + rows.map(function (item) {
+            return '<option value="' + esc(item.code) + '">' + esc(item.label) + "</option>";
+        }).join("");
+        // An office chosen earlier stays in the list even with no visits in this period.
+        if (data.office && !rows.some(function (item) { return item.code === data.office; })) {
+            options += '<option value="' + esc(data.office) + '">' + esc(routeOfficeLabel(data.office)) + "</option>";
+        }
+        select.innerHTML = options;
+        select.value = data.office || "";
+    }
+
+    function renderRoutePanels() {
+        const data = routeState.data;
+        const summary = data.summary || {};
+        const visits = Number(summary.visits || 0);
+        byId("admRoutesPeriod").innerHTML = "<b>" + esc(ROUTE_PERIODS[data.period] || "") + "</b>" + (data.range ? " · " + esc(reportRangeText(data.range)) : "");
+        byId("routeCampusHint").hidden = Boolean(data.campus_configured);
+        renderRouteMetrics(summary);
+        renderRouteOfficeFilter(data);
+        renderRouteDestinations(data);
+        renderRouteGates(data.gates, visits);
+        renderRouteLegend(summary);
+        renderRouteCaption(summary);
+        const foot = byId("routeFoot");
+        foot.hidden = visits === 0;
+        foot.textContent = visits === 0 ? "" : "Based on " + plural(summary.readings, "location reading", "location readings")
+            + " from visitors who agreed to share their location. Nothing is moved or guessed: the dots are the readings exactly as the phones sent them. Readings off by more than "
+            + Number(summary.accuracy_limit_meters || 50) + " m" + (data.campus_configured ? ", and anything outside the campus boundary, are" : " are")
+            + " left out. A reading repeated while the visitor stood still is drawn once.";
+    }
+
+    /* The map */
+
+    /**
+     * A curve through every reading (centripetal Catmull-Rom): it passes exactly through each
+     * dot and only rounds the corners between them, so no reading is moved.
+     */
+    function roundedWalk(points) {
+        if (points.length < 3) {
+            return points;
+        }
+        const zoom = 22;
+        const crs = L.CRS.EPSG3857;
+        const p = points.map(function (point) { return crs.latLngToPoint(L.latLng(point[0], point[1]), zoom); });
+        const mirror = function (a, b) { return L.point(2 * a.x - b.x, 2 * a.y - b.y); };
+        const lerp = function (a, b, u) { return L.point(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u); };
+        const knot = function (a, b) { return Math.max(Math.sqrt(a.distanceTo(b)), 1e-3); };
+        const curve = [];
+        for (let i = 0; i < p.length - 1; i++) {
+            const p0 = i > 0 ? p[i - 1] : mirror(p[0], p[1]);
+            const p1 = p[i];
+            const p2 = p[i + 1];
+            const p3 = i + 2 < p.length ? p[i + 2] : mirror(p[p.length - 1], p[p.length - 2]);
+            const t1 = knot(p0, p1);
+            const t2 = t1 + knot(p1, p2);
+            const t3 = t2 + knot(p2, p3);
+            for (let k = 0; k < 10; k++) {
+                const t = t1 + ((t2 - t1) * k) / 10;
+                const a1 = lerp(p0, p1, t / t1);
+                const a2 = lerp(p1, p2, (t - t1) / (t2 - t1));
+                const a3 = lerp(p2, p3, (t - t2) / (t3 - t2));
+                const b1 = lerp(a1, a2, t / t2);
+                const b2 = lerp(a2, a3, (t - t1) / (t3 - t1));
+                curve.push(crs.pointToLatLng(lerp(b1, b2, (t - t1) / (t2 - t1)), zoom));
+            }
+        }
+        curve.push(L.latLng(points[points.length - 1][0], points[points.length - 1][1]));
+        return curve;
+    }
+
+    /** The parts of a walk between its gaps (gaps: the point indexes after which it is unknown). */
+    function walkRuns(points, gaps) {
+        const runs = [];
+        let start = 0;
+        gaps.concat([points.length]).forEach(function (end) {
+            runs.push(points.slice(start, end));
+            start = end;
+        });
+        return runs.filter(function (run) { return run.length > 1; });
+    }
+
+    function walkTip(walk) {
+        const minutes = Math.max(1, Number(walk.minutes_on_campus || 0));
+        let arrival = "no arrival at the office recorded";
+        if (walk.reached) {
+            arrival = walk.minutes_to_office === null || walk.minutes_to_office === undefined
+                ? "reached the office"
+                : "reached the office " + walkMinutes(walk.minutes_to_office) + " after the gate scan";
+        }
+        return "<b>A visit to " + esc(routeOfficeLabel(walk.office_code)) + "</b><small>"
+            + esc(plural(walk.readings, "GPS reading", "GPS readings") + " over " + plural(minutes, "minute", "minutes") + " on campus; " + arrival + ".") + "</small>";
+    }
+
+    /** Picks one walk out (pointed at or tapped); null puts the last one back. */
+    function highlightWalk(group) {
+        const previous = routeState.highlighted;
+        if (previous && previous !== group) {
+            previous.walkLines.forEach(function (line) { line.setStyle({ opacity: 0.5, weight: 4 }); });
+        }
+        routeState.highlighted = group;
+        if (group) {
+            group.walkLines.forEach(function (line) { line.setStyle({ opacity: 1, weight: 6 }); });
+            group.bringToFront();
+        }
+    }
+
+    /** The Campus map routes (when switched on), then every walk on top of them. */
+    function drawRouteLines() {
+        const data = routeState.data;
+        const layer = routeState.layer;
+        const renderer = routeState.renderer;
+        layer.clearLayers();
+        routeState.highlighted = null;
+        if (routeState.showPaths) {
+            (Array.isArray(data.campus_routes) ? data.campus_routes : []).forEach(function (route) {
+                L.polyline(route.points, { renderer: renderer, color: "#ffffff", weight: 5, opacity: 0.6, interactive: false }).addTo(layer);
+                L.polyline(route.points, { renderer: renderer, color: CAMPUS_ROUTE_COLOR, weight: 2.5, opacity: 0.95, dashArray: "6 6" })
+                    .bindTooltip("<b>Route drawn in Campus map</b><small>" + esc(route.name) + "</small>", { sticky: true, className: "rw-tip" })
+                    .addTo(layer);
+            });
+        }
+        (Array.isArray(data.walks) ? data.walks : []).forEach(function (walk) {
+            const points = Array.isArray(walk.points) ? walk.points : [];
+            const gaps = Array.isArray(walk.gaps) ? walk.gaps : [];
+            const lines = walkRuns(points, gaps).map(function (run) {
+                return L.polyline(roundedWalk(run), { renderer: renderer, color: WALK_COLOR, weight: 4, opacity: 0.5, lineCap: "round", lineJoin: "round" });
+            });
+            const jumps = gaps.map(function (index) {
+                return L.polyline([points[index - 1], points[index]], { renderer: renderer, color: WALK_COLOR, weight: 3, opacity: 0.7, dashArray: "1 7", lineCap: "round" });
+            });
+            const dots = points.map(function (point) {
+                return L.circleMarker(point, { renderer: renderer, radius: 3.5, color: "#ffffff", weight: 1.5, fillColor: WALK_DOT_COLOR, fillOpacity: 0.95 });
+            });
+            const group = L.featureGroup(lines.concat(jumps, dots)).addTo(layer);
+            group.walkLines = lines;
+            group.bindTooltip(walkTip(walk), { sticky: true, className: "rw-tip" });
+            group.on("mouseover", function () { highlightWalk(group); });
+            group.on("mouseout", function () { highlightWalk(null); });
+            group.on("click", function (event) {
+                // Kept picked out on a phone, until a tap elsewhere on the map.
+                L.DomEvent.stopPropagation(event);
+                highlightWalk(group);
+            });
+        });
+    }
+
+    /** Names on the map only for the office shown (or the busiest) and the gates the walks used. */
+    function routeOverlayOptions() {
+        const data = routeState.data;
+        if (!data) {
+            return { gateLabels: [], officeLabels: [] };
+        }
+        const gates = (data.gates || []).filter(function (gate) {
+            return Number(gate.entries || 0) + Number(gate.exits || 0) > 0;
+        }).map(function (gate) { return gate.name; });
+        const office = data.office || (data.destinations && data.destinations[0] ? data.destinations[0].code : "");
+        return { gateLabels: gates, officeLabels: office ? [office] : [] };
     }
 
     async function applyRouteCampus() {
@@ -3186,8 +3413,26 @@
         if (!routeState.map) {
             return;
         }
-        CampusMap.drawOverlay(routeState.campusLayer, routeState.campus);
+        CampusMap.drawOverlay(routeState.campusLayer, routeState.campus, routeOverlayOptions());
         CampusMap.lockToCampus(routeState.map, routeState.campus, !routeState.fittedKey);
+    }
+
+    /** Fits the map to the walks shown, once for each period and office. */
+    function fitRouteMap() {
+        const key = S.report.period + "|" + routeState.office;
+        if (routeState.fittedKey === key) {
+            return;
+        }
+        const bounds = L.latLngBounds([]);
+        (routeState.data.walks || []).forEach(function (walk) {
+            (walk.points || []).forEach(function (point) { bounds.extend(point); });
+        });
+        if (bounds.isValid()) {
+            routeState.map.fitBounds(bounds, { padding: [40, 40], maxZoom: 20 });
+            routeState.fittedKey = key;
+        } else if (routeState.campus && CampusMap.lockToCampus(routeState.map, routeState.campus, true)) {
+            routeState.fittedKey = key;
+        }
     }
 
     function drawRouteMap() {
@@ -3214,65 +3459,59 @@
                         map.scrollWheelZoom.disable();
                     }
                     CampusMap.lockToCampus(map, routeState.campus, false);
+                    // Bigger or smaller, the map shows the walks again.
+                    routeState.fittedKey = "";
+                    fitRouteMap();
                 },
             });
+            // The walks get their own canvas above the campus boundary and below the pins; a
+            // wider touch area makes a thin walk easy to point at.
+            map.createPane("routeWalks").style.zIndex = 450;
+            routeState.renderer = L.canvas({ pane: "routeWalks", tolerance: 8 });
             routeState.campusLayer = L.layerGroup().addTo(map);
             routeState.layer = L.layerGroup().addTo(map);
+            map.on("click", function () { highlightWalk(null); });
             applyRouteCampus();
         } else if (routeState.campusStale) {
             routeState.campusStale = false;
             applyRouteCampus();
         }
         routeState.map.invalidateSize();
-        routeState.layer.clearLayers();
-        const segments = Array.isArray(data.segments) ? data.segments : [];
-        const routes = Number((data.summary && data.summary.routes) || 0);
-        const maxVisitors = segments.reduce(function (max, segment) { return Math.max(max, Number(segment.visitors || 0)); }, 1);
-        segments.slice().reverse().forEach(function (segment) {
-            const ratio = Number(segment.visitors || 0) / maxVisitors;
-            L.polyline([segment.from, segment.to], { color: routeUsageColor(ratio), weight: 3 + ratio * 7, opacity: 0.55 + ratio * 0.4, lineCap: "round" })
-                .bindTooltip(segment.visitors + " of " + plural(routes, "visitor route", "visitor routes") + " used this path", { sticky: true })
-                .addTo(routeState.layer);
-        });
-        byId("routeAnalyticsEmpty").hidden = segments.length > 0;
-        const key = S.report.period + "|" + routeState.office;
-        if (segments.length > 0 && routeState.fittedKey !== key) {
-            const bounds = L.latLngBounds([]);
-            segments.forEach(function (segment) {
-                bounds.extend(segment.from);
-                bounds.extend(segment.to);
-            });
-            routeState.map.fitBounds(bounds, { padding: [30, 30], maxZoom: 20 });
-            routeState.fittedKey = key;
+        if (routeState.campus) {
+            CampusMap.drawOverlay(routeState.campusLayer, routeState.campus, routeOverlayOptions());
         }
+        drawRouteLines();
+        byId("routeAnalyticsEmpty").hidden = Array.isArray(data.walks) && data.walks.length > 0;
+        fitRouteMap();
     }
 
     async function loadRouteAnalytics() {
+        const request = ++routeState.request;
         showMessage("routeAnalyticsError", "");
         const params = new URLSearchParams({ period: S.report.period });
         if (routeState.office) {
             params.set("office", routeState.office);
         }
         const data = await api("admin_route_analytics.php?" + params.toString());
+        if (request !== routeState.request) {
+            return;
+        }
         if (!data.success) {
-            showMessage("routeAnalyticsError", data.message || "Could not load the routes.");
+            if (!data.cancelled) {
+                showMessage("routeAnalyticsError", data.message || "Could not load the walks.");
+            }
             return;
         }
         routeState.data = data;
-        renderRouteMetrics(data.summary);
-        renderRouteDestinations(data.destinations);
-        renderRouteGates(data.gates, Number((data.summary && data.summary.routes) || 0));
-        byId("routeCampusHint").hidden = Boolean(data.campus_configured);
+        // The server checks the office; one it doesn't know means all of them.
+        routeState.office = data.office || "";
+        renderRoutePanels();
         drawRouteMap();
     }
 
     function openRoutes() {
-        const select = byId("routeOfficeFilter");
-        select.innerHTML = '<option value="">All destinations</option>' + offices().map(function (office) {
-            return '<option value="' + esc(office.code) + '">' + esc(office.name) + "</option>";
-        }).join("");
-        select.value = routeState.office;
-        byId("admRoutesPeriod").textContent = ({ today: "Today", week: "This week", month: "This month", quarter: "This quarter" })[S.report.period] + ": the paths visitors walk most often.";
+        byId("admRoutesPeriod").innerHTML = "<b>" + esc(ROUTE_PERIODS[S.report.period] || "") + "</b>";
+        byId("routeShowPaths").checked = routeState.showPaths;
         showSheet(byId("admRoutesSheet"));
         loadRouteAnalytics();
         window.setTimeout(drawRouteMap, 250);
@@ -3774,6 +4013,13 @@
             routeState.office = office === routeState.office ? "" : office;
             byId("routeOfficeFilter").value = routeState.office;
             loadRouteAnalytics();
+        }
+    });
+    byId("routeShowPaths").addEventListener("change", function (event) {
+        routeState.showPaths = event.target.checked;
+        if (routeState.data && routeState.map) {
+            renderRouteLegend(routeState.data.summary);
+            drawRouteLines();
         }
     });
     document.addEventListener("campus:updated", function () {

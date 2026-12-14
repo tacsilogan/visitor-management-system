@@ -149,6 +149,8 @@ window.CampusMap = (function () {
 
         function onKeyDown(event) {
             if (event.key === "Escape") {
+                // Only leave full view: a map in a sheet keeps the sheet open.
+                event.preventDefault();
                 toggle(false);
             }
         }
@@ -257,11 +259,23 @@ window.CampusMap = (function () {
         });
     }
 
-    function drawOverlay(layer, campus) {
+    /**
+     * Draws the campus boundary, gates and office pins. options.gateLabels (gate names) and
+     * options.officeLabels (office codes) limit which pins carry their name on the map, so names
+     * don't cover each other; every pin still shows its name on hover.
+     */
+    function drawOverlay(layer, campus, options) {
         layer.clearLayers();
         if (!campus) {
             return;
         }
+        const settings = options || {};
+        const gateLabelled = function (gate) {
+            return !settings.gateLabels || settings.gateLabels.indexOf(gate.name) >= 0;
+        };
+        const officeLabelled = function (office) {
+            return !settings.officeLabels || settings.officeLabels.indexOf(office.code) >= 0;
+        };
         if (Array.isArray(campus.boundary) && campus.boundary.length >= 3) {
             L.polygon(campus.boundary, {
                 color: OFFICE_COLOR,
@@ -272,15 +286,16 @@ window.CampusMap = (function () {
                 interactive: false,
             }).addTo(layer);
         }
-        // Names show on hover; once zoomed in (enableLabels) they stay on the map instead.
+        // Names show on hover; once zoomed in (enableLabels) they stay on the map instead, except
+        // on pins left without a name on the map (options), which keep the hover name.
         (campus.gates || []).forEach(function (gate) {
-            L.marker([gate.latitude, gate.longitude], { icon: gateIcon(gate.name), keyboard: false })
-                .bindTooltip(gate.name, { className: "campus-overlay-tip" })
+            L.marker([gate.latitude, gate.longitude], { icon: gateIcon(gateLabelled(gate) ? gate.name : ""), keyboard: false })
+                .bindTooltip(gate.name, { className: gateLabelled(gate) ? "campus-overlay-tip" : "" })
                 .addTo(layer);
         });
         (campus.offices || []).forEach(function (office) {
-            L.marker([office.latitude, office.longitude], { icon: officeIcon(office.label), keyboard: false })
-                .bindTooltip(office.label, { className: "campus-overlay-tip" })
+            L.marker([office.latitude, office.longitude], { icon: officeIcon(officeLabelled(office) ? office.label : ""), keyboard: false })
+                .bindTooltip(office.label, { className: officeLabelled(office) ? "campus-overlay-tip" : "" })
                 .addTo(layer);
         });
     }
