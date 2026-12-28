@@ -6,6 +6,8 @@ require_once __DIR__ . "/visit_service.php";
 require_once __DIR__ . "/arrival_service.php";
 require_once __DIR__ . "/gate_service.php";
 require_once __DIR__ . "/visit_people_service.php";
+require_once __DIR__ . "/office_people_service.php";
+require_once __DIR__ . "/one_visit_service.php";
 
 require_permission_json("office.appointments");
 $appointmentId = isset($_GET["id"]) ? (int) $_GET["id"] : 0;
@@ -19,6 +21,13 @@ $visitColumns = visit_appointment_columns($conn, "a");
 $arrivalColumns = arrival_schema_ready($conn) ? ", a.arrived_at, a.arrival_method, a.arrival_accuracy_meters" : "";
 // Registered at the gate by Security (GATE_REGISTRATION.md): shown so the office knows it is not tracked.
 $arrivalColumns .= gate_schema_ready($conn) ? ", a.registration_source, a.id_type_shown, a.checked_in_without_qr" : "";
+$arrivalColumns .= office_people_columns($conn, "a");
+if (office_walk_in_times_ready($conn)) {
+    $arrivalColumns .= ", a.time_start_at, a.time_end_at, a.time_kept_until, a.time_lost_at, a.time_after_scan";
+}
+if (one_visit_ready($conn)) {
+    $arrivalColumns .= ", a.added_by, a.added_by_office, a.done_how";
+}
 $stmt = $conn->prepare(
     "SELECT a.id, a.registration_code, a.visitor_full_name, a.visitor_email,
             a.contact_number, a.visit_type, a.purpose, a.destination, a.subject,
@@ -47,6 +56,10 @@ if (!$appointment) {
     exit;
 }
 $appointment["id"] = (int) $appointment["id"];
+$appointment["person"] = office_person_for_row($appointment);
+$appointment["done_note"] = visit_done_note($appointment["done_how"] ?? null);
+$appointment["added_by_office"] = !empty($appointment["added_by_office"]) ? walk_in_the_office((string) $appointment["added_by_office"]) : null;
+$appointment["flow"] = visit_office_flows($conn, [$appointment], new DateTimeImmutable("now"))[$appointment["id"]] ?? null;
 
 // For a stop of a multi-stop visit, other offices' stops are shown only as busy times,
 // so this office can suggest a time that fits without seeing the other requests.

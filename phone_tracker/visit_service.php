@@ -16,6 +16,10 @@
 
 require_once __DIR__ . "/appointment_offices.php";
 require_once __DIR__ . "/visit_people_service.php";
+require_once __DIR__ . "/office_people_service.php";
+require_once __DIR__ . "/walk_in_service.php";
+require_once __DIR__ . "/arrival_service.php";
+require_once __DIR__ . "/one_visit_service.php";
 
 const VISIT_MIN_STOPS = 2;
 const VISIT_MAX_STOPS = 3;
@@ -69,6 +73,37 @@ function visit_list_columns(mysqli $conn, string $alias): string
             (SELECT COUNT(*) FROM appointments visit_stop WHERE visit_stop.visit_id = {$alias}.visit_id) AS visit_stop_count";
 }
 
+/** " AND v.paused_at IS NULL": leaves out visits that are out for now (ONE_VISIT.md). */
+function visit_not_paused(mysqli $conn, string $alias = "visits"): string
+{
+    static $ready = null;
+    if ($ready === null) {
+        $column = $conn->query("SHOW COLUMNS FROM visits LIKE 'paused_at'");
+        $ready = $column && $column->num_rows > 0;
+    }
+    return $ready ? " AND {$alias}.paused_at IS NULL" : "";
+}
+
+/** Who a visit is for, a walk-in's time, and the arrival: NULLs before their migrations. */
+function visit_extra_columns(mysqli $conn, string $alias = ""): string
+{
+    $prefix = $alias !== "" ? $alias . "." : "";
+    $columns = office_people_columns($conn, $alias);
+    foreach (["time_start_at", "time_end_at", "time_kept_until", "time_lost_at", "time_after_scan"] as $column) {
+        $columns .= office_walk_in_times_ready($conn) ? ", {$prefix}{$column}" : ", NULL AS {$column}";
+    }
+    foreach (["arrived_at", "arrival_method"] as $column) {
+        $columns .= arrival_schema_ready($conn) ? ", {$prefix}{$column}" : ", NULL AS {$column}";
+    }
+    foreach (["added_by", "added_by_office", "done_how"] as $column) {
+        $columns .= one_visit_ready($conn) ? ", {$prefix}{$column}" : ", NULL AS {$column}";
+    }
+    $columns .= gate_schema_ready($conn)
+        ? ", {$prefix}registration_source, {$prefix}id_type_shown, {$prefix}checked_in_without_qr"
+        : ", 'app' AS registration_source, '' AS id_type_shown, 0 AS checked_in_without_qr";
+    return $columns;
+}
+
 function visit_load(mysqli $conn, int $visitId, bool $forUpdate = false): ?array
 {
     $stmt = $conn->prepare("SELECT * FROM visits WHERE id = ? LIMIT 1" . ($forUpdate ? " FOR UPDATE" : ""));
@@ -113,15 +148,23 @@ function visit_for_appointment(mysqli $conn, int $appointmentId, bool $forUpdate
  */
 function visit_stops(mysqli $conn, int $visitId, bool $forUpdate = false): array
 {
+    return visit_stop_rows($conn, "visit_id", $visitId, $forUpdate);
+}
+
+/** Appointment rows of one visit ([$column] "visit_id") or of a single appointment ("id"). */
+function visit_stop_rows(mysqli $conn, string $column, int $id, bool $forUpdate = false): array
+{
+    $column = $column === "id" ? "id" : "visit_id";
     $stmt = $conn->prepare(
         "SELECT id, registration_code, public_token, office_code, visitor_user_id, visitor_full_name,
                 visitor_email, contact_number, device_name, visit_type, purpose, destination, subject,
                 additional_details, scheduled_start_at, scheduled_end_at, status, status_updated_at,
-                rejection_reason, checked_in_at, completed_at, created_at, visit_id, stop_number
-         FROM appointments WHERE visit_id = ?
+                rejection_reason, checked_in_at, completed_at, created_at" . visit_appointment_columns($conn)
+        . visit_extra_columns($conn) . "
+         FROM appointments WHERE {$column} = ?
          ORDER BY scheduled_start_at ASC, id ASC" . ($forUpdate ? " FOR UPDATE" : "")
     );
-    $stmt->bind_param("i", $visitId);
+    $stmt->bind_param("i", $id);
     $stmt->execute();
     $result = $stmt->get_result();
     $stops = [];
@@ -227,6 +270,8 @@ function visit_apply_tracking_window(mysqli $conn, array $appointment): array
     if (!empty($visit["checked_in_at"])) {
         $appointment["checked_in_at"] = $visit["checked_in_at"];
     }
+    // Out for now (ONE_VISIT.md): nothing is shared until the guard scans the pass again.
+    $appointment["paused_at"] = $visit["status"] === "checked_in" ? ($visit["paused_at"] ?? null) : null;
     return $appointment;
 }
 
@@ -323,20 +368,22 @@ function visit_withdraw_open_proposals(mysqli $conn, int $appointmentId): void
     $stmt->close();
 }
 
-function visit_audit(mysqli $conn, ?int $actorUserId, ?int $appointmentId, string $action, int $visitId, array $details = []): void
+/** Records what was done to a visit, linked to its visitor through [$appointmentId]. No [$visitId]: a visit to one office. */
+function visit_audit(mysqli $conn, ?int $actorUserId, ?int $appointmentId, string $action, ?int $visitId, array $details = []): void
 {
     $audit = $conn->prepare(
         "INSERT INTO audit_logs
          (actor_user_id, appointment_id, action, entity_type, entity_id, details_json, ip_address)
-         VALUES (?, ?, ?, 'visit', ?, ?, ?)"
+         VALUES (?, ?, ?, ?, ?, ?, ?)"
     );
     if (!$audit) {
         return;
     }
-    $entityId = (string) $visitId;
+    $entityType = $visitId !== null ? "visit" : "appointment";
+    $entityId = (string) ($visitId ?? $appointmentId);
     $detailsJson = json_encode($details);
     $ipAddress = substr((string) ($_SERVER["REMOTE_ADDR"] ?? ""), 0, 45);
-    $audit->bind_param("iissss", $actorUserId, $appointmentId, $action, $entityId, $detailsJson, $ipAddress);
+    $audit->bind_param("iisssss", $actorUserId, $appointmentId, $action, $entityType, $entityId, $detailsJson, $ipAddress);
     $audit->execute();
     $audit->close();
 }
@@ -388,7 +435,8 @@ function visit_history(mysqli $conn, int $appointmentId, string $fromStatus, str
  * the visitor. The caller owns the transaction and has locked the visit row.
  *
  * $checkout is true when the visitor has left campus. Stops that are still waiting for an
- * office decision are then cancelled because the visitor has left. $method is how the
+ * office decision, that start later, or that were added inside and never reached are then
+ * cancelled because the visitor has left. $method is how the
  * visit ended (see presence_service.php); it chooses the visitor's notification.
  */
 function visit_complete(mysqli $conn, array $visit, ?int $actorUserId, string $note, ?string $completedAt, bool $checkout, string $method = ""): void
@@ -399,7 +447,10 @@ function visit_complete(mysqli $conn, array $visit, ?int $actorUserId, string $n
     foreach ($stops as $stop) {
         $stopId = (int) $stop["id"];
         $fromStatus = (string) $stop["status"];
-        if ($fromStatus === "checked_in") {
+        $neverReached = $checkout && $fromStatus === "checked_in" && one_visit_ready($conn) && empty($stop["arrived_at"])
+            && ($stop["added_by"] !== null
+                || ($stop["visit_type"] !== "walk_in" && strtotime((string) $stop["scheduled_start_at"]) > strtotime($completedAt) + VISIT_DUE_MINUTES * 60));
+        if ($fromStatus === "checked_in" && !$neverReached) {
             $update = $conn->prepare(
                 "UPDATE appointments SET status = 'completed', status_updated_at = NOW(),
                         completed_at = ?, completed_by_user_id = ?
@@ -412,7 +463,7 @@ function visit_complete(mysqli $conn, array $visit, ?int $actorUserId, string $n
             if ($changed > 0) {
                 visit_history($conn, $stopId, "checked_in", "completed", $actorUserId, $note);
             }
-        } elseif ($checkout && in_array($fromStatus, ["pending_approval", "reschedule_proposed", "approved"], true)) {
+        } elseif ($neverReached || ($checkout && in_array($fromStatus, ["pending_approval", "reschedule_proposed", "approved"], true))) {
             $update = $conn->prepare(
                 "UPDATE appointments SET status = 'cancelled', status_updated_at = NOW(),
                         cancelled_at = NOW(), cancelled_by_user_id = ?
@@ -431,7 +482,9 @@ function visit_complete(mysqli $conn, array $visit, ?int $actorUserId, string $n
                     (string) $stop["office_code"],
                     "appointment.cancelled",
                     "Visitor left campus",
-                    $stop["visitor_full_name"] . " checked out before the " . date("M j, Y g:i A", strtotime((string) $stop["scheduled_start_at"])) . " stop."
+                    $stop["visit_type"] === "walk_in"
+                        ? $stop["visitor_full_name"] . " left the campus without coming to your office."
+                        : $stop["visitor_full_name"] . " checked out before the " . date("M j, Y g:i A", strtotime((string) $stop["scheduled_start_at"])) . " stop."
                 );
             }
         }
@@ -579,7 +632,7 @@ function visit_scan_details(array $visit, array $stops): array
  * (visit_people_check_response()); "confirm" checks in and records the guard's [$answer]
  * (visit_people_clean_check()) in the same transaction.
  */
-function visit_handle_scan(mysqli $conn, int $visitId, int $securityUserId, string $step = "confirm", ?array $answer = null): array
+function visit_handle_scan(mysqli $conn, int $visitId, int $securityUserId, string $step = "confirm", ?array $answer = null, ?array $gate = null): array
 {
     $visit = visit_load($conn, $visitId);
     if (!$visit) {
@@ -671,8 +724,10 @@ function visit_handle_scan(mysqli $conn, int $visitId, int $securityUserId, stri
         return visit_people_check_response($conn, $details, ["appointment_id" => null, "visit_id" => $visitId]);
     }
 
+    $far = presence_far_from($conn, $gate, (string) $approved[0]["office_code"]);
     $conn->begin_transaction();
     try {
+        office_times_lock($conn, array_column($approved, "office_code"));
         $locked = visit_load($conn, $visitId, true);
         if (!$locked || $locked["status"] !== "open") {
             throw new RuntimeException("Visit status changed before check-in");
@@ -717,6 +772,8 @@ function visit_handle_scan(mysqli $conn, int $visitId, int $securityUserId, stri
             $used->close();
         }
         $trackingAppointmentId = $checkedIn[0];
+        // Only the first walk-in keeps a time now (walk_in_service.php).
+        $walkInTime = walk_in_checked_in($conn, $checkedIn, new DateTimeImmutable("now"), $far);
         $update = $conn->prepare(
             "UPDATE visits SET status = 'checked_in', checked_in_at = NOW(), checked_in_by_user_id = ?,
                     tracking_appointment_id = ?, closed_at = NULL
@@ -748,6 +805,7 @@ function visit_handle_scan(mysqli $conn, int $visitId, int $securityUserId, stri
         "status" => "checked_in",
         "checked_in_at" => date("Y-m-d H:i:s"),
         "appointment_id" => $checkedIn[0],
+        "walk_in_time" => $walkInTime,
         "used_time_override" => (bool) $overrideRow,
     ]);
 }

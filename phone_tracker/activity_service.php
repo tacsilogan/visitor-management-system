@@ -10,16 +10,23 @@ require_once __DIR__ . "/auth_security.php";
 require_once __DIR__ . "/visit_people_service.php";
 
 const ACTIVITY_SIGNIN_ACTIONS = ["auth.signed_in", "auth.signed_out", "mobile.signed_in", "mobile.signed_out"];
-const ACTIVITY_DECISION_ACTIONS = ["appointment.approved", "appointment.rejected", "appointment.reschedule_proposed", "appointment.stop_completed"];
+const ACTIVITY_DECISION_ACTIONS = ["appointment.approved", "appointment.rejected", "appointment.reschedule_proposed", "appointment.stop_completed", "office_person.visit_given"];
 const ACTIVITY_GATE_ACTIONS = [
     "appointment.checked_in", "appointment.completed", "appointment.qr_override_created", "visit.checked_in", "visit.completed",
     "presence.left_campus", "presence.returned_to_campus", "visit.arrived", "visit.help_requested", "visit.meeting_over_reported",
     // The ID check at the gate and the people with a visitor (GROUP_VISITS.md).
     "appointment.pass_refused", "visit_person.refused", "visit_person.left", "visit_person.checked_in",
+    // One visit, many offices (ONE_VISIT.md).
+    "visit.received", "visit.office_added", "visit.office_removed", "visit.time_freed", "visit.undone", "visit.joined",
+    "gate.out_for_now", "gate.back_in",
+    // From one site to the other (GATE_TYPES.md).
+    "gate.let_through", "gate.let_in",
 ];
 const ACTIVITY_SCHEDULE_ACTIONS = [
     "office.availability_updated", "office.availability_exception_added", "office.availability_exception_removed",
     "campus.closed", "campus.closure_changed", "campus.reopened",
+    // People to visit (PEOPLE_AND_WALKINS.md).
+    "office_person.added", "office_person.updated", "office_person.removed", "office_person.away", "office_person.back",
 ];
 const ACTIVITY_VISITOR_ACTIONS = ["appointment.created", "appointment.cancelled", "appointment.reschedule_response"];
 const ACTIVITY_CATEGORIES = ["all", "signins", "decisions", "gate", "schedules", "accounts", "visitors", "system"];
@@ -164,6 +171,7 @@ function activity_describe(array $row): array
     $target = $targetName !== "" ? $targetName : "an account";
     $detailOffice = appointment_office_label((string) ($details["office_code"] ?? ($row["entity_type"] === "office" ? $row["entity_id"] : "")));
     $department = (string) ($details["name"] ?? $detailOffice);
+    $personName = trim((string) ($details["name"] ?? "")) ?: "someone";
 
     switch ($action) {
         case "auth.signed_in":
@@ -281,6 +289,51 @@ function activity_describe(array $row): array
                 ? "confirmed by GPS" . ($accuracy !== null ? " (±" . (int) round((float) $accuracy) . " m)" : "")
                 : "confirmed by the visitor";
             return ["Arrived at an office", ucfirst($visitorName) . " arrived at " . $arrivedAt . ", " . $how, "good"];
+        case "visit.received":
+            return [
+                "Received a visitor",
+                "Received " . $visitorName . " at " . $detailOffice
+                    . (!empty($details["found"]) ? ", who was inside already and not on the list" : "")
+                    . (!empty($details["done_office"]) ? ". " . $details["done_office"] . " was done by itself" : ""),
+                "good",
+            ];
+        case "visit.office_added":
+            $how = ["later" => ", for a time today", "wait" => ", with no set time"][$details["how"] ?? ""] ?? "";
+            $byVisitor = ($details["by"] ?? "") === "visitor";
+            return [
+                $byVisitor ? "Added an office to their visit" : "Sent a visitor to another office",
+                $byVisitor ? "Added " . $detailOffice . " to today's visit" . $how
+                    : "Sent " . $visitorName . " to " . $detailOffice . $how,
+                "info",
+            ];
+        case "visit.office_removed":
+            return ["Took an office out of their visit", "Took " . $detailOffice . " out of today's visit", "muted"];
+        case "visit.time_freed":
+            return ["Freed a kept time", "Opened the time kept for " . $visitorName . " at " . $detailOffice . " to others", "info"];
+        case "visit.undone":
+            $what = ["received" => "receiving", "done" => "ending the meeting of", "sent" => "sending on"][$details["action"] ?? ""] ?? "a change to the visit of";
+            return ["Took back a tap", "Took back " . $what . " " . $visitorName, "muted"];
+        case "visit.joined":
+            return ["Joined today's bookings", ucfirst($possessive) . " other bookings today joined the same visit: " . implode("; ", (array) ($details["offices"] ?? [])), "info"];
+        case "gate.let_through":
+        case "gate.let_in":
+            $in = $action === "gate.let_in";
+            $goingTo = trim((string) ($details["next_office_code"] ?? ""));
+            return [
+                $in ? "Let in from the other site" : "Let through to the other site",
+                "Let " . $visitorName . ($in ? " in" : " through") . (!empty($details["gate"]) ? " at the " . $details["gate"] : "")
+                    . ($goingTo !== "" ? ", on the way to " . appointment_office_label($goingTo) : ""),
+                $in ? "good" : "info",
+            ];
+        case "gate.out_for_now":
+            return [
+                "Went out for now",
+                ucfirst($visitorName) . " went out" . (!empty($details["gate"]) ? " at the " . $details["gate"] : "") . ". The visit is kept for "
+                    . ($detailOffice !== "" ? $detailOffice : "an office") . " later today",
+                "info",
+            ];
+        case "gate.back_in":
+            return ["Came back in", "Let " . $visitorName . " back in" . (!empty($details["gate"]) ? " at the " . $details["gate"] : "") . ". Same visit", "good"];
         case "visit.help_requested":
             $helpAt = $detailOffice !== "" ? $detailOffice : ($office !== "" ? $office : "their office");
             $stepNote = !empty($details["step"]) ? " at step " . (int) $details["step"] : "";
@@ -318,6 +371,41 @@ function activity_describe(array $row): array
             ];
         case "office.availability_exception_removed":
             return ["Removed a schedule change", "Removed a closure or extra hours for " . $detailOffice, "muted"];
+
+        case "office_person.added":
+            return ["Added a person to visit", "Added " . $personName . " to the people to visit at " . $detailOffice, "good"];
+        case "office_person.updated":
+            $renamed = !empty($details["was"]) ? " (was " . $details["was"] . ")" : "";
+            return [
+                "Changed a person to visit",
+                "Changed the details of " . $personName . $renamed . " at " . $detailOffice
+                    . (($details["shown"] ?? true) ? "" : ". Hidden from visitors"),
+                "info",
+            ];
+        case "office_person.removed":
+            $moved = (int) ($details["visits"] ?? 0);
+            return [
+                "Removed a person to visit",
+                "Took " . $personName . " off the people to visit at " . $detailOffice
+                    . ($moved > 0 ? ". " . $moved . ($moved === 1 ? " visit is" : " visits are") . " now for anyone in the office" : ""),
+                "warn",
+            ];
+        case "office_person.away":
+            return [
+                "Set a person away",
+                "Set " . $personName . " at " . $detailOffice . " away through " . date("D, M j", (int) strtotime((string) ($details["through"] ?? "now"))),
+                "warn",
+            ];
+        case "office_person.back":
+            return ["Marked a person as back", "Marked " . $personName . " at " . $detailOffice . " as back", "good"];
+        case "office_person.visit_given":
+            $to = trim((string) ($details["to"] ?? ""));
+            $from = trim((string) ($details["from"] ?? ""));
+            return [
+                "Changed who meets a visitor",
+                "Gave " . $possessive . " visit" . $on . " to " . ($to !== "" ? $to : "anyone in the office") . ($from !== "" ? ", in place of " . $from : ""),
+                "info",
+            ];
 
         case "appointment.created":
         case "mobile.appointment_created":
@@ -514,6 +602,15 @@ function activity_describe(array $row): array
                 "Exported the activity log",
                 "Downloaded " . (int) ($details["rows"] ?? 0) . " activity entries (" . ($details["from"] ?? "") . " to " . ($details["to"] ?? "") . ")"
                     . (($details["format"] ?? "") === "xlsx" ? " as an Excel report" : ""),
+                "info",
+            ];
+        case "report.visit_list":
+            $rows = (int) ($details["rows"] ?? 0);
+            $office = (string) ($details["office_code"] ?? "");
+            return [
+                "Opened the list of visits",
+                "Opened the names of " . number_format($rows) . " " . ($rows === 1 ? "visit" : "visits") . " in Reports (" . ($details["from"] ?? "") . " to " . ($details["to"] ?? "") . ")"
+                    . ($office !== "" ? ", " . appointment_office_label($office) : ""),
                 "info",
             ];
         case "analytics.reset":

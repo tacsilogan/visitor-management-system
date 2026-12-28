@@ -1,0 +1,198 @@
+{
+ "success": true,
+ "data": {
+  "offices": [
+   {
+    "code": "CASHIER",
+    "name": "Cashier Office",
+    "location": "",
+    "site": "Old Site",
+    "people": [],
+    "walk_in": {
+     "kind": "free",
+     "line": "Free now",
+     "blocked": null,
+     "opens_at": null
+    },
+    "accepting_visitors": true,
+    "unavailable_reason": "",
+    "available_again_at": null,
+    "slot_duration_minutes": 30,
+    "maximum_visitors_per_slot": 3,
+    "weekly_hours": [
+     {
+      "day_of_week": 1,
+      "start_time": "00:00",
+      "end_time": "23:30",
+      "capacity": null
+     },
+     {
+      "day_of_week": 2,
+      "start_time": "00:00",
+      "end_time": "23:30",
+      "capacity": null
+     },
+     {
+      "day_of_week": 3,
+      "start_time": "00:00",
+      "end_time": "23:30",
+      "capacity": null
+     },
+     {
+      "day_of_week": 4,
+      "start_time": "00:00",
+      "end_time": "23:30",
+      "capacity": null
+     },
+     {
+      "day_of_week": 5,
+      "start_time": "00:00",
+      "end_time": "23:30",
+      "capacity": null
+     },
+     {
+      "day_of_week": 6,
+      "start_time": "00:00",
+      "end_time": "23:30",
+      "capacity": null
+     },
+     {
+      "day_of_week": 7,
+      "start_time": "00:00",
+      "end_time": "23:30",
+      "capacity": null
+     }
+    ],
+    "breaks": [],
+    "open_status": {
+     "state": "open",
+     "label": "Open",
+     "until": "2026-12-28 23:30:00",
+     "message": "Cashier Office is open until 11:30 PM."
+    }
+   },
+   {
+    "code": "IT",
+    "name": "CCI IT Office",
+    "location": "",
+    "site": "New Site",
+    "people": [
+     {
+      "id": 185,
+      "name": "Jose Ramirez",
+      "position": "Systems Administrator",
+      "status": {
+       "state": "off",
+       "text": "Done for today, in tomorrow"
+      },
+      "days": [
+       1,
+       2,
+       3
+      ]
+     },
+     {
+      "id": 186,
+      "name": "Liza Fernandez",
+      "position": "Laboratory Assistant",
+      "status": {
+       "state": "away",
+       "text": "Away, back Thu, Jan 7"
+      },
+      "days": [
+       1,
+       2,
+       3,
+       4,
+       5
+      ]
+     },
+     {
+      "id": 184,
+      "name": "Maria Santos",
+      "position": "Office Head",
+      "status": {
+       "state": "off",
+       "text": "Done for today, in tomorrow"
+      },
+      "days": [
+       1,
+       2,
+       3,
+       4,
+       5
+      ]
+     }
+    ],
+    "walk_in": {
+     "kind": "next",
+     "line": "Full until 7:00 PM",
+     "blocked": null,
+     "opens_at": null
+    },
+    "accepting_visitors": true,
+    "unavailable_reason": "",
+    "available_again_at": null,
+    "slot_duration_minutes": 30,
+    "maximum_visitors_per_slot": 1,
+    "weekly_hours": [
+     {
+      "day_of_week": 1,
+      "start_time": "00:00",
+      "end_time": "23:30",
+      "capacity": null
+     },
+     {
+      "day_of_week": 2,
+      "start_time": "00:00",
+      "end_time": "23:30",
+      "capacity": null
+     },
+     {
+      "day_of_week": 3,
+      "start_time": "00:00",
+      "end_time": "23:30",
+      "capacity": null
+     },
+     {
+      "day_of_week": 4,
+      "start_time": "00:00",
+      "end_time": "23:30",
+      "capacity": null
+     },
+     {
+      "day_of_week": 5,
+      "start_time": "00:00",
+      "end_time": "23:30",
+      "capacity": null
+     },
+     {
+      "day_of_week": 6,
+      "start_time": "00:00",
+      "end_time": "23:30",
+      "capacity": null
+     },
+     {
+      "day_of_week": 7,
+      "start_time": "00:00",
+      "end_time": "23:30",
+      "capacity": null
+     }
+    ],
+    "breaks": [],
+    "open_status": {
+     "state": "open",
+     "label": "Open",
+     "until": "2026-12-28 23:30:00",
+     "message": "CCI IT Office is open until 11:30 PM."
+    }
+   }
+  ],
+  "limits": {
+   "walk_in_blocked": null,
+   "walk_in_after_scan": false,
+   "booking_blocked": null
+  },
+  "timezone": "Asia/Manila"
+ }
+}

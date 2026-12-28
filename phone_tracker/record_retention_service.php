@@ -10,7 +10,8 @@ declare(strict_types=1);
  *   - emails, in-app notifications and sign-up requests go 1 year after they were made.
  * Staff accounts are never removed here. What staff did is kept unless it is about a visit, which
  * goes with the visit: the notice says some records are kept for security. Location points and
- * sign-in attempts have their own, shorter cleanups (90 days).
+ * sign-in attempts have their own, shorter cleanups (90 days). What is needed for only a few days
+ * goes sooner: see retention_run_short().
  *
  * workers/purge_old_records.php runs this once a day; tools/record_retention_test.php checks it.
  */
@@ -18,6 +19,8 @@ declare(strict_types=1);
 /** As in "NOW() - INTERVAL 1 YEAR". The notice says 1 year: change both together. */
 const RETENTION_PERIOD = "1 YEAR";
 const RETENTION_BATCH = 500;
+/** The code of the phone a walk-in was made on counts this long (WALK_IN_MISS_DAYS, walk_in_service.php). */
+const RETENTION_WALK_IN_PHONE_DAYS = 7;
 
 /**
  * Counts what is older than the notice allows, or with $apply deletes it.
@@ -70,6 +73,35 @@ function retention_run(mysqli $conn, bool $apply): array
     $done["notifications"] = retention_batches($conn, $apply, "app_notifications", "created_at < {$cutoff}");
     $done["emails"] = retention_batches($conn, $apply, "outbound_emails", "created_at < {$cutoff}");
     $done["sign-up requests"] = retention_batches($conn, $apply, "account_requests", "created_at < {$cutoff}");
+    return $done;
+}
+
+/**
+ * What isn't kept for the year (PEOPLE_AND_WALKINS.md, ONE_VISIT.md). Counts it, or with $apply:
+ *   - forgets which phone a walk-in was made on once that no longer counts, 7 days later;
+ *   - deletes the copies Undo works from. They are good for a few minutes; a day is plenty;
+ *   - deletes the people an office took off its list a year ago. Past visits keep the name themselves.
+ *
+ * @return array<string, int> how many, by kind; nothing for what the database doesn't have yet
+ */
+function retention_run_short(mysqli $conn, bool $apply): array
+{
+    $has = static fn(string $show): bool => ($found = $conn->query($show)) && $found->num_rows > 0;
+    $done = [];
+    if ($has("SHOW COLUMNS FROM appointments LIKE 'walk_in_device'")) {
+        $done["walk-in phone codes"] = retention_batches($conn, $apply, "appointments",
+            "walk_in_device IS NOT NULL AND created_at < NOW() - INTERVAL " . RETENTION_WALK_IN_PHONE_DAYS . " DAY",
+            function (string $ids) use ($conn): int {
+                $conn->query("UPDATE appointments SET walk_in_device = NULL WHERE id IN ({$ids})");
+                return $conn->affected_rows;
+            });
+    }
+    if ($has("SHOW TABLES LIKE 'visit_undo'")) {
+        $done["undo records"] = retention_batches($conn, $apply, "visit_undo", "created_at < NOW() - INTERVAL 1 DAY");
+    }
+    if ($has("SHOW TABLES LIKE 'office_people'")) {
+        $done["removed names"] = retention_batches($conn, $apply, "office_people", "removed_at < NOW() - INTERVAL " . RETENTION_PERIOD);
+    }
     return $done;
 }
 

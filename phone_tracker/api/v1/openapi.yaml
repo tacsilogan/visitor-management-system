@@ -165,7 +165,7 @@ paths:
               type: object
               required: [version]
               properties:
-                version: { type: string, example: "terms-privacy-v5" }
+                version: { type: string, example: "terms-privacy-v7" }
       responses:
         "200": { $ref: "#/components/responses/Success" }
         "422": { $ref: "#/components/responses/Error" }
@@ -194,11 +194,24 @@ paths:
   /offices.php:
     get:
       summary: List the offices a visitor can book (those with Office Personnel), with their availability rules
+      description: >
+        Each office has code, name, location, site ("Old Site", or empty), its rules (weekly_hours, breaks,
+        slot_duration_minutes, maximum_visitors_per_slot), open_status (what it is doing right now), people
+        (OfficePerson, the ones a visitor can ask for) and walk_in: kind ("free", "next", "shut", "full",
+        "off"), line (like "Free now" or "Full until 10:30 AM"), blocked (one sentence when no walk-in is possible,
+        else null) and opens_at. limits says what this visitor can't do now: walk_in_blocked and
+        booking_blocked (a sentence, or null) and walk_in_after_scan (a walk-in gets its time at the gate
+        scan). See PEOPLE_AND_WALKINS.md.
       responses:
         "200": { $ref: "#/components/responses/Success" }
   /availability.php:
     get:
-      summary: List bookable slots for one office and date
+      summary: List the times of one office, or one person there, on one date
+      description: >
+        times holds every time that has not started, in order: scheduled_start_at, scheduled_end_at and free
+        (false when it is taken). slots holds only the free ones, for app versions before 0.17.0. With
+        person_id a time is free only when the office has a place and the person takes no other visitor then;
+        times outside the person's hours are left out. unavailable_periods says why the day has gaps.
       parameters:
         - in: query
           name: office_code
@@ -208,12 +221,47 @@ paths:
           name: date
           required: true
           schema: { type: string, format: date }
+        - in: query
+          name: person_id
+          schema: { type: integer, minimum: 1 }
+          description: Someone in the office (OfficePerson), or left out for anyone there
       responses:
         "200": { $ref: "#/components/responses/Success" }
+        "422": { $ref: "#/components/responses/Error" }
+  /booking_options.php:
+    get:
+      summary: When the visitor can come to an office, or to one person there
+      description: >
+        The "When do you want to come?" step (from app 0.17.0). walk_in is what a walk-in made now gets; days
+        lists every day that can be booked with its number of free times, and why there are none. The times of
+        one day are in availability.php. See PEOPLE_AND_WALKINS.md.
+      parameters:
+        - in: query
+          name: office_code
+          required: true
+          schema: { $ref: "#/components/schemas/OfficeCode" }
+        - in: query
+          name: person_id
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: What the visitor can choose
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  data: { $ref: "#/components/schemas/BookingOptions" }
+                  meta: { $ref: "#/components/schemas/Meta" }
         "422": { $ref: "#/components/responses/Error" }
   /appointments.php:
     get:
       summary: List the current visitor's appointments
+      description: >
+        The first page also has running_visit (RunningVisit), the visit the visitor has on campus now, or
+        null. Each appointment has person ({id, name, before}, or null for anyone in the office; before is who
+        was first asked for when the office gave the visit to someone else) and walk_in_time (WalkInTime).
       parameters:
         - in: query
           name: status
@@ -228,6 +276,13 @@ paths:
         "200": { $ref: "#/components/responses/Success" }
     post:
       summary: Create a walk-in pass or submit an appointment request
+      description: >
+        A walk-in keeps the office's next free time within the hour for 15 minutes, until the guard's scan.
+        409 with one sentence when it isn't possible: the office or the person isn't available, the visitor
+        already has a walk-in, or walk-in is off after 3 that were never used within 7 days. An appointment
+        is refused with 409 when the time was just taken, or when 3 bookings already wait for an answer.
+        Made while the visitor is on campus, a walk-in or an appointment for today becomes one more office in
+        the same visit and no new pass is made (ONE_VISIT.md); app 0.17.0 uses running_visit.php for that.
       requestBody:
         required: true
         content:
@@ -269,10 +324,10 @@ paths:
     post:
       summary: Accept or decline an Office schedule proposal
       description: >
-        For a stop of a multi-stop visit, an accepted time must leave 10 minutes around the
-        visit's other stops (409 otherwise). A time on a different day moves the stop out of
-        the visit; the response then has left_visit true and the stop gets its own QR pass.
-        A stop accepted while its visit is checked in becomes checked_in.
+        A time near one of the visit's other stops is the visitor's choice. A time on a different
+        day moves the stop out of the visit; the response then has left_visit true and the stop
+        gets its own QR pass. A stop accepted while its visit is checked in becomes checked_in.
+        409 when the office, or the person the visit is for, is no longer free at that time.
       requestBody:
         required: true
         content:
@@ -291,10 +346,12 @@ paths:
     post:
       summary: Book a multi-stop visit (two or three offices on one day)
       description: >
-        Every stop is checked against its office's availability, stops must be at least
-        10 minutes apart, and they must not clash with the visitor's other bookings. All
-        stops are created together or not at all. Each stop is an appointment that its own
-        office approves; the visit has one QR pass covering every approved stop.
+        Every stop is checked against its office's availability (and its person's), and the stops of
+        the trip must be at least 10 minutes apart. Another booking of the visitor at the same time
+        is no reason to refuse; the app warns. All stops are created together or not at all. Each
+        stop is an appointment that its own office approves; the visit has one QR pass covering
+        every approved stop. 409 while the visitor is on campus: offices are then added one at a
+        time with running_visit.php.
       requestBody:
         required: true
         content:
@@ -307,7 +364,10 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
   /visit.php:
     get:
-      summary: Read a multi-stop visit with its stops, pass, and tracking stop
+      summary: Read a visit to several offices with its stops, pass, and tracking stop
+      description: >
+        A visit to one office becomes one of these when an office is added on campus (ONE_VISIT.md); it keeps
+        its QR pass, its people and its tracking.
       parameters:
         - in: query
           name: id
@@ -333,6 +393,49 @@ paths:
         "200": { $ref: "#/components/responses/Success" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /running_visit.php:
+    get:
+      summary: The visit the visitor has on campus now, and the offices they can add to it
+      description: >
+        One gate scan covers every office of the day (ONE_VISIT.md, from app 0.17.0). Without parameters, data
+        has visit (RunningVisit, or null when the visitor is not on campus). With offices=1, data has offices,
+        the ones that can still be added: code, name, site, past_gate (it is past a gate from here), kind,
+        line and can_add. With office_code (and person_id), data is VisitChoices, the ways to go to that
+        office. The last two answer 409 when the visitor is not on campus, or is out for now.
+      parameters:
+        - in: query
+          name: offices
+          schema: { type: integer, enum: [1] }
+        - in: query
+          name: office_code
+          schema: { $ref: "#/components/schemas/OfficeCode" }
+        - in: query
+          name: person_id
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200": { $ref: "#/components/responses/Success" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    post:
+      summary: Add an office to the visit on campus, or take one out
+      description: >
+        No new pass and no scan. how is "go" (as a walk-in; the time is kept at once when no other office comes
+        first), "wait" (go now without a kept time) or "later" (the time in start, which the office approves).
+        The answer has the changed visit, and added_id after an add. An office can be taken out until the
+        visitor is there; the only office of a visit can't. At most 12 offices in one visit and 40 changes an
+        hour (429).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RunningVisitChange" }
+      responses:
+        "200": { $ref: "#/components/responses/Success" }
+        "201": { $ref: "#/components/responses/Success" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
   /visit_people.php:
     post:
       summary: Change who comes with the visitor, until the guard checks them in
@@ -458,6 +561,9 @@ paths:
         "200": { $ref: "#/components/responses/Success" }
     post:
       summary: Start or stop an appointment tracking session
+      description: >
+        Start answers 409 while the visitor is out for now (ONE_VISIT.md); it works again after the guard's
+        next scan.
       requestBody:
         required: true
         content:
@@ -494,8 +600,12 @@ paths:
         relative to phone_tracker or empty; see INDOOR_DIRECTIONS.md), status,
         visit_type, scheduled_start_at, scheduled_end_at, arrived_at and arrival_method once the
         arrival is recorded, completed_at once the meeting ended, and completed_by: "staff" when
-        the office marked it done, "schedule" when its booked time ran out first, null while it goes
-        on (NEXT_STOP.md). destination is the first stop still to visit, and null once every stop is
+        the office marked it done, "schedule" when its booked time ran out first, "moved" when the
+        visitor went on to the next office or site, null while it goes on (NEXT_STOP.md). From app 0.17.0
+        each stop also has state (where it stands in the visit, see RunningOffice) and line (its time in one
+        line), and exit_policy has later_visit_at: the time of an office later today, or null. With one,
+        staying outside only makes the visitor out for now and the visit is kept (ONE_VISIT.md).
+        destination is the first stop still to visit, and null once every stop is
         done, when the app guides the visitor to a gate. walking_routes lists every walking route an
         administrator recorded (CAMPUS_ROUTES.md): id, office_code, name, start_label, distance_meters, and
         points as [latitude, longitude] pairs from the route's start (usually a gate) to the office; it is
@@ -546,8 +656,8 @@ paths:
         "Is your meeting over?" in the app (NEXT_STOP.md): the booked time of a stop has passed, the
         office has not pressed Mark meeting done, and the visitor has another office to go to. The
         office's staff are reminded to mark the meeting done. The stop itself does not change; the app
-        guides the visitor on to their next office. A repeat within 10 minutes reminds nobody again
-        (already_told true). data.office_told is false when the office has no active staff account.
+        guides the visitor on to their next office, and a walk-in there keeps its time from now. A repeat
+        within 10 minutes reminds nobody again (already_told true). data.office_told is false when the office has no active staff account.
         409 when the stop is not checked in.
       requestBody:
         required: true
@@ -596,6 +706,8 @@ paths:
         Positions outside the campus boundary are never stored; data.outside_campus counts them. After
         enough accurate readings outside (see campus_map.php exit_policy) the visit ends and data.visit_ended
         is true. Once a visit has ended, a batch with only later readings returns 409 so the app stops tracking.
+        With an office later today the visitor is out for now instead: visit_ended stays false, nothing
+        recorded while they are out is stored, and such a batch returns 409 too (ONE_VISIT.md).
       requestBody:
         required: true
         content:
@@ -634,7 +746,9 @@ components:
   schemas:
     OfficeCode:
       type: string
-      enum: [IT, IS, CS, DEANS, TECH_SUPPORT]
+      maxLength: 16
+      example: IT
+      description: The code of an office from offices.php. The Admin can add offices.
     AppointmentStatus:
       type: string
       enum: [pending_approval, approved, rejected, cancelled, unanswered, reschedule_proposed, checked_in, completed, window_closed]
@@ -702,6 +816,7 @@ components:
         additional_details: { type: string, maxLength: 3000 }
         scheduled_start_at: { type: string, description: Required for appointments; ignored for walk-ins, example: "2026-09-21 09:00:00" }
         scheduled_end_at: { type: string, description: Optional slot end for appointments; ignored for walk-ins, example: "2026-09-21 09:30:00" }
+        person_id: { type: integer, minimum: 1, nullable: true, description: "Who in the office the visit is for (OfficePerson), or left out for anyone there" }
         device_name: { type: string, maxLength: 100 }
         people:
           type: array
@@ -714,6 +829,148 @@ components:
           properties:
             granted: { type: boolean, enum: [true] }
             version: { type: string, maxLength: 32 }
+    OfficePerson:
+      type: object
+      description: Someone a visitor can ask for in an office. They have no account; the office keeps the list.
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        position: { type: string }
+        status:
+          type: object
+          properties:
+            state: { type: string, enum: [in, later, "off", away], description: "Today: in, in later, not in (or done for today), or away" }
+            text: { type: string, example: In today until 5 PM }
+        days: { type: array, items: { type: integer, minimum: 1, maximum: 7 }, description: "The weekdays they take visitors, 1 is Monday" }
+    WalkInTime:
+      type: object
+      nullable: true
+      description: The office time a walk-in has; null for an appointment.
+      properties:
+        start: { type: string, nullable: true, description: null when it has none; the visitor may wait }
+        end: { type: string, nullable: true }
+        kept_until: { type: string, nullable: true, description: "Be at the gate, or at the office, by then; null when the time is sure" }
+        sure: { type: boolean }
+        lost: { type: string, nullable: true, description: The time that opened again because nobody came }
+        after_scan: { type: boolean, description: The time comes with the guard's scan }
+    BookingOptions:
+      type: object
+      properties:
+        office_code: { $ref: "#/components/schemas/OfficeCode" }
+        person_id: { type: integer, nullable: true }
+        walk_in:
+          type: object
+          properties:
+            kind: { type: string, enum: [free, next, shut, full, "off"] }
+            line: { type: string, example: "Full until 10:30 AM" }
+            blocked: { type: string, nullable: true, description: One sentence when no walk-in is possible }
+            person_blocked: { type: boolean, description: "Only the chosen person can't be visited now; the office can" }
+            why: { type: string, description: "Why there is no sure time within the hour, or empty" }
+            start: { type: string, nullable: true, description: The time the pass will keep }
+            kept_until: { type: string, nullable: true, description: Until when it is kept for the gate scan }
+            after_scan: { type: boolean }
+        booking_blocked: { type: string, nullable: true, description: One sentence when 3 bookings already wait for an answer }
+        next_today: { type: string, nullable: true, description: The first time today that can still be booked }
+        days:
+          type: array
+          items:
+            type: object
+            properties:
+              date: { type: string, format: date }
+              free: { type: integer }
+              why: { type: string, enum: [Closed, Away, Not in, Full, ""] }
+    RunningVisit:
+      type: object
+      nullable: true
+      description: The visit on campus now, with its offices in order. Also for a visit to one office.
+      properties:
+        appointment_id: { type: integer, description: The visit's first appointment, which carries the tracking }
+        visit_id: { type: integer, nullable: true, description: null while the visit has one office }
+        number: { type: string, description: The number on the pass }
+        checked_in_at: { type: string }
+        site: { type: string, description: "The part of the campus the visitor is in, or empty" }
+        paused_at: { type: string, nullable: true, description: Out for now since then; the same pass brings them back in }
+        qr_payload: { type: string }
+        here_id: { type: integer, nullable: true, description: The office the visitor is at }
+        next_id: { type: integer, nullable: true, description: The office they go to next }
+        later_id: { type: integer, nullable: true, description: The next office with a later time today }
+        can_add: { type: boolean }
+        offices: { type: array, items: { $ref: "#/components/schemas/RunningOffice" } }
+    RunningOffice:
+      type: object
+      properties:
+        appointment_id: { type: integer }
+        office:
+          type: object
+          properties:
+            code: { $ref: "#/components/schemas/OfficeCode" }
+            name: { type: string }
+        site: { type: string }
+        past_gate: { type: boolean, description: The office is past a gate from where the visitor is }
+        person:
+          type: object
+          nullable: true
+          properties:
+            id: { type: integer, nullable: true }
+            name: { type: string }
+            before: { type: string, nullable: true }
+        visit_type: { type: string, enum: [appointment, walk_in] }
+        scheduled_start_at: { type: string }
+        scheduled_end_at: { type: string }
+        state:
+          type: string
+          enum: [way, here, done, booked, ask, gone]
+          description: On the way, at the office, done, booked for later today, waiting for the office's answer, or not going any more (left out here)
+        line: { type: string, example: "10:30 AM, kept until 10:45 AM" }
+        walk_in_time: { $ref: "#/components/schemas/WalkInTime" }
+        added_by: { type: string, nullable: true, enum: [visitor, office, guard, null] }
+        can_remove: { type: boolean }
+    VisitChoices:
+      type: object
+      description: The ways someone on campus can go to one more office.
+      properties:
+        office:
+          type: object
+          properties:
+            code: { $ref: "#/components/schemas/OfficeCode" }
+            name: { type: string }
+            site: { type: string }
+        blocked: { type: string, nullable: true, description: One sentence when there is no way to go today }
+        why: { type: string, nullable: true, description: Why going now isn't among the choices }
+        choices:
+          type: array
+          items:
+            type: object
+            properties:
+              how: { type: string, enum: [go, wait, later] }
+              title: { type: string, example: "Next free time, 10:30 AM" }
+              note: { type: string, example: Kept for you until 10:45 AM. }
+              start: { type: string, nullable: true }
+              kept_until: { type: string, nullable: true }
+        later_times:
+          type: array
+          items:
+            type: object
+            properties:
+              start: { type: string }
+              end: { type: string }
+              free: { type: boolean }
+              why: { type: string, enum: [full, person_busy, person_out, ""] }
+        other_site: { type: string, description: "The office's site when it is past a gate, or empty" }
+        people: { type: array, items: { $ref: "#/components/schemas/OfficePerson" } }
+    RunningVisitChange:
+      type: object
+      required: [action]
+      properties:
+        action: { type: string, enum: [add, remove] }
+        appointment_id: { type: integer, minimum: 1, description: "remove: the office to take out" }
+        office_code: { $ref: "#/components/schemas/OfficeCode" }
+        how: { type: string, enum: [go, wait, later] }
+        start: { type: string, description: "later: one of later_times", example: "2027-01-05 14:00:00" }
+        person_id: { type: integer, minimum: 1, nullable: true }
+        purpose: { type: string, maxLength: 100, description: Needed to add an office }
+        subject: { type: string, maxLength: 150 }
+        additional_details: { type: string, maxLength: 3000 }
     PersonRequest:
       type: object
       required: [full_name, is_adult]
@@ -742,6 +999,7 @@ components:
         purpose: { type: string, maxLength: 100 }
         subject: { type: string, maxLength: 150 }
         additional_details: { type: string, maxLength: 3000 }
+        person_id: { type: integer, minimum: 1, nullable: true, description: "Who in the office the stop is for, or left out for anyone there" }
         scheduled_start_at: { type: string, description: Required for appointment visits; ignored for walk-ins, example: "2026-10-02 09:00:00" }
         scheduled_end_at: { type: string, description: Optional; defaults to the office slot length, example: "2026-10-02 09:30:00" }
     VisitRequest:
@@ -753,8 +1011,9 @@ components:
           enum: [appointment, walk_in]
           default: appointment
           description: >
-            walk_in creates an approved pass at once for offices accepting visitors; stop
-            times are ignored and the chosen order is kept. appointment requires a slot per stop.
+            walk_in creates an approved pass at once when every office takes walk-ins now; stop
+            times are ignored and the chosen order is kept. The first office keeps a time, the next
+            one gets its time when the one before is done. appointment requires a slot per stop.
         stops:
           type: array
           minItems: 2
@@ -806,11 +1065,20 @@ components:
           description: How a finished visit ended. Appointments (appointment.php) carry the same field.
         tracking_appointment_id: { type: integer, nullable: true, description: Use this appointment id with tracking.php and consent.php once checked in }
         current_stop_id: { type: integer, nullable: true, description: The stop the visitor should head to now }
+        paused_at: { type: string, nullable: true, description: Out for now since then, with an office later today }
+        here_stop_id: { type: integer, nullable: true, description: The office the visitor is at }
+        next_stop_id: { type: integer, nullable: true, description: The office they go to next }
+        can_add: { type: boolean, description: An office can be added now (running_visit.php) }
         qr_pass:
           type: object
           nullable: true
           description: Valid from 30 minutes before the first approved stop until the end of the last approved stop
-        stops: { type: array, items: { type: object, additionalProperties: true } }
+        stops:
+          type: array
+          description: >
+            Appointments. While the visitor is on campus each also has state and line (see RunningOffice);
+            added_by says who added the office during the visit, or null.
+          items: { type: object, additionalProperties: true }
         people: { type: array, items: { $ref: "#/components/schemas/Person" } }
         people_editable: { type: boolean, description: True while the list can still change (visit_people.php) }
     DeviceRegistration:

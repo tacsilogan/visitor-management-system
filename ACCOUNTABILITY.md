@@ -27,6 +27,8 @@ whether it has a campus-map pin.
 - **Archive:** stops new bookings and new personnel; history keeps the department name.
   **Restore** reopens it. **Delete** is only possible for a department that was never used.
 - Moving a person to another department signs them out so the new access applies.
+- **People to visit** is another list: the names a visitor can choose when booking
+  (`PEOPLE_AND_WALKINS.md`). Being on it gives no account and no access.
 - Archiving, deleting, and moving people ask the administrator to confirm their identity.
 
 The department list lives in the `offices` table; `appointment_office_map()` returns all

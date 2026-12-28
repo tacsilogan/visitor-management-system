@@ -2,11 +2,13 @@
 declare(strict_types=1);
 require_once __DIR__ . "/_bootstrap.php";
 require_once dirname(__DIR__, 2) . "/presence_service.php";
+require_once dirname(__DIR__, 2) . "/one_visit_service.php";
 
 // "Is your meeting over?" (NEXT_STOP.md): the booked time of a stop has passed, its office has not
 // pressed Mark meeting done, and the visitor has another office to go to. The visitor says the
 // meeting is over; the office is reminded to mark it done. The stop itself does not change: only
-// the office ends a meeting. The app guides the visitor on to their next office meanwhile.
+// the office ends a meeting. The app guides the visitor on to their next office meanwhile, and a
+// walk-in there keeps its time from now (ONE_VISIT.md).
 // POST {appointment_id}. appointment_id is the stop whose meeting is over.
 // data.office_told is false when the office has no active staff account to tell.
 
@@ -74,6 +76,11 @@ $visitorName = trim((string) $stop["visitor_full_name"]) ?: "A visitor";
 
 $conn->begin_transaction();
 try {
+    if ($stop["visit_id"] !== null && one_visit_ready($conn)) {
+        $visitId = (int) $stop["visit_id"];
+        office_times_lock($conn, array_column(visit_stops($conn, $visitId), "office_code"));
+        visit_move_on($conn, $visitId, new DateTimeImmutable("now"), leaving: true);
+    }
     if ($hasStaff) {
         visit_notify_office(
             $conn,

@@ -3,9 +3,10 @@ declare(strict_types=1);
 require_once __DIR__ . "/_bootstrap.php";
 require_once dirname(__DIR__, 2) . "/appointment_offices.php";
 require_once dirname(__DIR__, 2) . "/office_availability_service.php";
+require_once __DIR__ . "/_booking.php";
 
 api_require_method("GET");
-api_require_visitor();
+$user = api_require_visitor();
 $offices = [];
 $now = new DateTimeImmutable("now");
 // Where each office is, so the booking form can say it before the visitor comes.
@@ -17,6 +18,12 @@ try {
     }
 } catch (Throwable $ignored) {
     // The offices table is not installed yet.
+}
+$campus = presence_campus($conn);
+// The people a visitor can ask for, by office.
+$people = [];
+foreach (office_people_list($conn, null, true) as $person) {
+    $people[$person["office_code"]][] = office_person_visitor_payload($person, $now);
 }
 // Only offices with someone to answer their requests (appointment_office_bookable_map()).
 foreach (appointment_office_bookable_map() as $code => $label) {
@@ -47,10 +54,16 @@ foreach (appointment_office_bookable_map() as $code => $label) {
         $stmt->close();
     }
     $state = office_open_state($conn, $code, $now);
+    $offer = walk_in_offer($conn, (string) $code, (string) $label, null, $now);
     $offices[] = [
         "code" => $code,
         "name" => $label,
         "location" => $locations[$code] ?? "",
+        // The part of the campus it is in ("Old Site"), or "".
+        "site" => campus_office_site($campus, (string) $code),
+        "people" => $people[$code] ?? [],
+        // What someone who comes now finds there (walk_in_offer()).
+        "walk_in" => ["kind" => $offer["kind"], "line" => $offer["line"], "blocked" => $offer["blocked"], "opens_at" => $offer["opens_at"]],
         "accepting_visitors" => (bool) $settings["accepting_visitors"],
         "unavailable_reason" => (string) $settings["unavailable_reason"],
         "available_again_at" => $settings["available_again_at"],
@@ -74,5 +87,9 @@ foreach (appointment_office_bookable_map() as $code => $label) {
         ],
     ];
 }
-api_success(["offices" => $offices, "timezone" => "Asia/Manila"]);
+api_success([
+    "offices" => $offices,
+    "limits" => mobile_booking_limits($conn, $user, $now),
+    "timezone" => "Asia/Manila",
+]);
 

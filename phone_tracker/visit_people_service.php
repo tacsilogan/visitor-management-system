@@ -720,7 +720,7 @@ function visit_people_inside_counts(mysqli $conn): array
          LEFT JOIN visits v ON v.id = p.visit_id
          WHERE p.gate_status = 'in' AND p.left_at IS NULL
            AND ((p.appointment_id IS NOT NULL AND a.status = 'checked_in')
-             OR (p.visit_id IS NOT NULL AND v.status = 'checked_in'))"
+             OR (p.visit_id IS NOT NULL AND v.status = 'checked_in'" . visit_not_paused($conn, "v") . "))"
     )->fetch_assoc();
     return ["people" => (int) $row["people"], "under_18" => (int) $row["under_18"]];
 }

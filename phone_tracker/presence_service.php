@@ -15,6 +15,7 @@
 
 require_once __DIR__ . "/campus_map_service.php";
 require_once __DIR__ . "/visit_service.php";
+require_once __DIR__ . "/one_visit_service.php";
 
 // A reading this far outside the boundary still counts as inside, so GPS jitter at the
 // gates does not flip a visitor in and out.
@@ -59,6 +60,12 @@ function presence_campus(mysqli $conn): array
         $campus = campus_map_load($conn);
     }
     return $campus;
+}
+
+/** Whether an office is at the other site than the gate the guard stands at. False when either site isn't set. */
+function presence_far_from(mysqli $conn, ?array $gate, string $officeCode): bool
+{
+    return campus_sites_apart(trim((string) ($gate["site"] ?? "")), campus_office_site(presence_campus($conn), $officeCode));
 }
 
 /**
@@ -247,6 +254,8 @@ function gate_checkout(mysqli $conn, int $appointmentId, ?int $actorUserId, stri
                 $conn->rollback();
                 return null;
             }
+            // Out for now and not back: they left when they went out.
+            $completedAt = $locked["paused_at"] ?? $completedAt;
             visit_complete($conn, $locked, $actorUserId, $note, $completedAt, true, $method);
             if ($recordMethod) {
                 $mark = $conn->prepare("UPDATE visits SET checkout_method = ? WHERE id = ?");
@@ -334,7 +343,10 @@ function gate_checkout(mysqli $conn, int $appointmentId, ?int $actorUserId, stri
 
 /* ---------- Automatic endings (run from refresh_appointment_time_states) ---------- */
 
-/** Ends visits whose visitor has confirmed a campus exit, at the moment they stepped out. */
+/**
+ * Ends visits whose visitor has confirmed a campus exit, at the moment they stepped out. With an
+ * office to visit later today they are only out for now (visit_left_campus()).
+ */
 function refresh_presence_exits(mysqli $conn): void
 {
     if (!presence_schema_ready($conn)) {
@@ -342,7 +354,8 @@ function refresh_presence_exits(mysqli $conn): void
     }
     $stillOnCampus = visit_schema_ready($conn)
         ? "((a.visit_id IS NULL AND a.status = 'checked_in')
-            OR EXISTS (SELECT 1 FROM visits v WHERE v.tracking_appointment_id = a.id AND v.status = 'checked_in'))"
+            OR EXISTS (SELECT 1 FROM visits v WHERE v.tracking_appointment_id = a.id AND v.status = 'checked_in'"
+                . (one_visit_ready($conn) ? " AND v.paused_at IS NULL" : "") . "))"
         : "a.status = 'checked_in'";
     $stmt = $conn->prepare(
         "SELECT p.appointment_id, p.outside_since
@@ -362,7 +375,7 @@ function refresh_presence_exits(mysqli $conn): void
     $stmt->close();
     foreach ($rows as $row) {
         try {
-            gate_checkout($conn, (int) $row["appointment_id"], null, "left_campus", (string) $row["outside_since"]);
+            visit_left_campus($conn, (int) $row["appointment_id"], (string) $row["outside_since"]);
         } catch (Throwable $error) {
             error_log("Automatic campus-exit check-out failed for appointment " . $row["appointment_id"] . ": " . $error->getMessage());
         }

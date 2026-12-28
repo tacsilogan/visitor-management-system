@@ -1,8 +1,8 @@
 # Office breaks and pausing visits
 
 Office personnel can add breaks to their weekly visitor hours (a 12–1 PM lunch break, a
-Monday flag ceremony) and pause new visits for an unplanned break. Visitors can't book or
-walk in during either.
+Monday flag ceremony) and pause new visits for an unplanned break. Visitors can't book
+a time in either, and a walk-in is told before it starts.
 
 ## On the office dashboard (Availability)
 
@@ -50,12 +50,12 @@ The rules live in `phone_tracker/office_availability_service.php`: `office_norma
 
 - Time slots never fall in a break. A booking that does is refused with the break's name:
   "The office is closed for Lunch break from 12:00 PM to 1:00 PM. Choose another time."
-- **Walk-ins** are refused during a break, a pause, or outside visitor hours, unless the
-  office opens again within 30 minutes (a walk-in pass lasts an hour;
-  `OFFICE_WALK_IN_LEAD_MINUTES`). The visitor is told when to come back: "IT Department is
-  closed for Lunch break until 1:00 PM. You can create a walk-in pass from 12:30 PM, or book
-  an appointment for later." An office with no weekly hours saved stays open to walk-ins, as
-  before.
+- **Walk-ins** are possible during a break or a pause when the office opens again today. The first
+  time after it is kept for the visitor when it starts within the hour; if not, the app warns that
+  they have no set time. Outside visitor hours a walk-in is refused unless the office opens within
+  the hour (`OFFICE_WALK_IN_LEAD_MINUTES`): "IT Department is closed now and opens again
+  tomorrow at 8:00 AM. You can book an appointment for later." An office with no weekly hours saved
+  stays open to walk-ins, as before. All the walk-in rules are in `PEOPLE_AND_WALKINS.md`.
 - The mobile API gains fields that older app versions ignore:
   - `offices.php`: `breaks` (the named weekly breaks) and `open_status` (`state`, `label`,
     `until`, and a `message` for visitors).

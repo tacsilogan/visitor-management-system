@@ -23,7 +23,7 @@ require_once __DIR__ . "/personnel.php";
 require_once __DIR__ . "/office_directions_service.php";
 require_once __DIR__ . "/arrival_service.php";
 
-const GATE_PASS_ACTIONS = ["check_in", "let_through", "let_in", "check_out"];
+const GATE_PASS_ACTIONS = ["check_in", "let_through", "let_in", "check_out", "out_for_now", "back"];
 
 /** The gate a guard picked on the Scan page, as its campus map pin, or null. */
 function gate_pass_gate(mysqli $conn, mixed $name): ?array
@@ -140,6 +140,10 @@ function gate_pass_where(array $campus, array $passes, array $stops): array
         if ($pass["action"] === "check_out") {
             continue;
         }
+        if ($pass["action"] === "out_for_now") {
+            $events[] = [$pass["at"], "", false, "out_for_now"];
+            continue;
+        }
         $events[] = [$pass["at"], $pass["site"], $pass["action"] === "let_through", $pass["action"]];
     }
     foreach ($stops as $stop) {
@@ -161,9 +165,17 @@ function gate_pass_where(array $campus, array $passes, array $stops): array
     return $where;
 }
 
-/** The first stop still to visit, or null when every stop is done. */
+/**
+ * The first stop still to visit, or null when every stop is done. An office they are at now counts
+ * only when no other is left.
+ */
 function gate_pass_next_stop(array $stops): ?array
 {
+    foreach ($stops as $stop) {
+        if (in_array($stop["status"], ["checked_in", "approved"], true) && empty($stop["arrived_at"])) {
+            return $stop;
+        }
+    }
     foreach ($stops as $stop) {
         if (in_array($stop["status"], ["checked_in", "approved"], true)) {
             return $stop;

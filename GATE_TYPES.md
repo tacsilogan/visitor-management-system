@@ -92,6 +92,8 @@ records the gate.
 | First scan | — | Check in, as before. If the first office is at the other site: "Their office is at the New Site. … point them to the New Site Gate." |
 | Later scan, **Let through** | Leaving this site, with the next stop at the other site | Done, next stop, its way in, time in. The visit goes on |
 | Later scan, **Let in** | Coming in to this site for the next stop | The visitor's stops and where the next one is. No second check-in or ID check |
+| Later scan, **Out for now** | Leaving, with an office later today | "Juan still has a 2:00 PM visit. Coming back for it?" **Out for now, keep the visit** or **Going home, check out** (`ONE_VISIT.md`) |
+| Scan of someone out for now, **Let in** | Coming back for that office | "Welcome back": a look at the ID, nothing to fill in |
 | Later scan, check-out | Every stop done, or leaving with a stop still on this site | As before (warning: unvisited stops are cancelled) |
 | The same gate again within 2 minutes | After a Let through or Let in | "Let through here 1 min ago. Their visit goes on." |
 
@@ -108,6 +110,14 @@ asks before ending the visit.
 
 `scan_gate_pass.php` (POST `{token, gate, kind}`) records the pass. It decides again and refuses
 if the visit changed since the scan. It writes `gate.let_through` or `gate.let_in` to Activity.
+
+**Without a scan:** the guard does the same from the Visitors page, also for visitors who have no app:
+one button per person, **Let through** or **Let in** (`inside_visits.php`, `ONE_VISIT.md`). Both ways use
+the same rules (`visit_pass_gate()`).
+
+**The office they leave** is done by itself when the guard lets them through to the other site, so
+nobody has to press Meeting done. The next office keeps their time for 30 minutes instead of 15, for
+the walk past two gates.
 
 **Live map:** the visitor's card says "Checked in 10:33 AM at the Old Site Entrance". Its
 **Gates** line lists "Let through 11:33 AM at the Old Site Exit · Let in 11:33 AM at the New Site
@@ -140,7 +150,7 @@ Gate". A Let through or Let in never removes anyone from the map. Only check-out
 - `campus_office_sites`: `office_code` → `site`.
 - `campus_routes`: `office_code` may be NULL (a crossing) and `end_label` names the crossing's
   end gate. The API sends crossings with `office_code: ""` and `kind: "crossing"`.
-- `gate_passes`: one row per check-in, Let through, Let in and check-out at a gate. Each row
+- `gate_passes`: one row per check-in, Let through, Let in, out for now, back and check-out at a gate. Each row
   records the gate's name, site and use at that moment, the guard, and the time, keyed to the
   tracking appointment (and the visit).
 
@@ -153,6 +163,7 @@ Gate". A Let through or Let in never removes anyone from the map. Only check-out
 | `phone_tracker/admin_save_campus_map.php`, `admin_save_campus_route.php` | Saving them |
 | `phone_tracker/gate_pass_service.php` | Where the visitor is; what a later scan offers |
 | `phone_tracker/scan_appointment.php`, `scan_checkout.php`, `scan_gate_pass.php` | The scans |
+| `phone_tracker/inside_visits.php`, `gate_visitors.js` | The same from the Visitors page, without a scan |
 | `phone_tracker/monitoring_service.php`, `dashboard.js` | Gate passes on the live map card |
 | `phone_tracker/campus_setup.js`, `campus_routes_editor.js`, `campus_trip.js` | Campus map |
 | `phone_tracker/security_scan.html`, `security_scan.js` | Scan pass |

@@ -125,14 +125,27 @@ class VisitorRepository(
         apiClient.requireData(apiClient.api.updateProfile(ProfileUpdateRequest(fullName, contactNumber))).user
             .also { tokenStore.savedName = it.fullName }
 
-    suspend fun offices(): List<OfficeDto> = apiClient.requireData(apiClient.api.offices()).offices
+    suspend fun offices(): OfficesData = apiClient.requireData(apiClient.api.offices())
 
+    /** The times of one day, for an office or one person there. */
+    suspend fun availability(officeCode: String, date: String, personId: Long?): AvailabilityData =
+        apiClient.requireData(apiClient.api.availability(officeCode, date, personId))
 
-    suspend fun availability(officeCode: String, date: String): AvailabilityData =
-        apiClient.requireData(apiClient.api.availability(officeCode, date))
+    /** The walk-in offer and the days that can be booked. */
+    suspend fun bookingOptions(officeCode: String, personId: Long?): BookingOptionsData =
+        apiClient.requireData(apiClient.api.bookingOptions(officeCode, personId))
 
-    suspend fun appointments(): List<AppointmentDto> =
-        apiClient.requireData(apiClient.api.appointments()).appointments
+    /** The visitor's bookings, and the visit they have on campus now. */
+    suspend fun appointments(): AppointmentsData = apiClient.requireData(apiClient.api.appointments())
+
+    suspend fun officesToAdd(): List<OfficeOptionDto> = apiClient.requireData(apiClient.api.officesToAdd()).offices
+
+    suspend fun whenToGo(officeCode: String, personId: Long?): WhenChoicesData =
+        apiClient.requireData(apiClient.api.whenToGo(officeCode, personId))
+
+    /** Adds an office to the visit on campus, or removes one (ONE_VISIT.md). */
+    suspend fun changeVisit(request: ChangeVisitRequest): ChangeVisitData =
+        apiClient.requireData(apiClient.api.changeVisit(request))
 
     suspend fun appointment(id: Long): AppointmentDto =
         apiClient.requireData(apiClient.api.appointment(id)).appointment

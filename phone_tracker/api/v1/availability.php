@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . "/_bootstrap.php";
 require_once dirname(__DIR__, 2) . "/appointment_offices.php";
 require_once dirname(__DIR__, 2) . "/office_availability_service.php";
+require_once __DIR__ . "/_booking.php";
 
 api_require_method("GET");
 api_require_visitor();
@@ -32,76 +33,30 @@ if (!(int) $settings["accepting_visitors"]) {
         "office_code" => $officeCode,
         "date" => $dateText,
         "slots" => [],
+        "times" => [],
         "accepting_visitors" => false,
         "message" => (string) ($settings["unavailable_reason"] ?: "This office is not accepting visitors right now."),
     ]);
 }
 $duration = max(15, (int) $settings["slot_duration_minutes"]);
-$windows = [];
+// With a person, a time is free only when they can take it too.
+try {
+    $person = mobile_booking_person($conn, $_GET["person_id"] ?? null, $officeCode);
+} catch (InvalidArgumentException $error) {
+    api_fail($error->getMessage(), 422);
+}
 $day = (int) $date->format("N");
-$rule = $conn->prepare(
-    "SELECT start_time, end_time FROM office_availability_rules
-     WHERE office_code = ? AND day_of_week = ? AND is_active = 1 ORDER BY start_time"
-);
-$rule->bind_param("si", $officeCode, $day);
-$rule->execute();
-$ruleResult = $rule->get_result();
-while ($row = $ruleResult->fetch_assoc()) {
-    $windows[] = [substr((string) $row["start_time"], 0, 5), substr((string) $row["end_time"], 0, 5)];
-}
-$rule->close();
-$hasWeeklyHoursToday = $windows !== [];
-if (!$windows) {
-    $countRules = $conn->prepare(
-        "SELECT COUNT(*) AS total FROM office_availability_rules WHERE office_code = ? AND is_active = 1"
-    );
-    $countRules->bind_param("s", $officeCode);
-    $countRules->execute();
-    $hasConfiguredRules = (int) ($countRules->get_result()->fetch_assoc()["total"] ?? 0) > 0;
-    $countRules->close();
-    if (!$hasConfiguredRules) {
-        $windows[] = ["08:00", "17:00"];
-    }
-}
-$extra = $conn->prepare(
-    "SELECT starts_at, ends_at FROM office_availability_exceptions
-     WHERE office_code = ? AND is_available = 1 AND DATE(starts_at) = ? ORDER BY starts_at"
-);
-$extra->bind_param("ss", $officeCode, $dateText);
-$extra->execute();
-$extraResult = $extra->get_result();
-while ($row = $extraResult->fetch_assoc()) {
-    $windows[] = [date("H:i", strtotime((string) $row["starts_at"])), date("H:i", strtotime((string) $row["ends_at"]))];
-}
-$extra->close();
+$hasWeeklyHoursToday = isset(office_windows_by_day(office_load_rule_rows($conn, $officeCode))[$day]);
 
+$times = [];
 $slots = [];
-$seen = [];
-foreach ($windows as [$startTime, $endTime]) {
-    $cursor = new DateTime($dateText . " " . $startTime . ":00");
-    $windowEnd = new DateTime($dateText . " " . $endTime . ":00");
-    while ($cursor < $windowEnd) {
-        $end = clone $cursor;
-        $end->modify("+{$duration} minutes");
-        if ($end > $windowEnd) {
-            break;
-        }
-        $key = $cursor->format("Y-m-d H:i:s");
-        if (!isset($seen[$key]) && $cursor > new DateTime("now")) {
-            $availability = office_availability_check($conn, $officeCode, $cursor, $end);
-            if ($availability["available"]) {
-                $slots[] = [
-                    "scheduled_start_at" => $cursor->format("Y-m-d H:i:s"),
-                    "scheduled_end_at" => $end->format("Y-m-d H:i:s"),
-                    "remaining_capacity" => (int) $availability["remaining"],
-                ];
-            }
-            $seen[$key] = true;
-        }
-        $cursor->modify("+{$duration} minutes");
+$now = new DateTimeImmutable("now");
+foreach (mobile_day_times(office_times_load($conn, $officeCode, $date, $date), $dateText, $person, $now) as $time) {
+    $times[] = ["scheduled_start_at" => $time["start"], "scheduled_end_at" => $time["end"], "free" => $time["free"]];
+    if ($time["free"]) {
+        $slots[] = ["scheduled_start_at" => $time["start"], "scheduled_end_at" => $time["end"], "remaining_capacity" => $time["remaining"]];
     }
 }
-usort($slots, fn(array $a, array $b): int => strcmp($a["scheduled_start_at"], $b["scheduled_start_at"]));
 
 // Why the day has gaps: the office's named breaks and its posted "Office unavailable" changes.
 $unavailable = [];
@@ -138,5 +93,7 @@ api_success([
     "slot_duration_minutes" => $duration,
     "accepting_visitors" => true,
     "slots" => $slots,
+    // The free times and the taken ones, in order.
+    "times" => $times,
     "unavailable_periods" => $unavailable,
 ]);

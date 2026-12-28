@@ -23,8 +23,13 @@ const WALKS_LOST_SIGNAL_METERS = 120;
 const WALKS_GATE_RADIUS_METERS = 60;
 // A Campus map route whose first point is this close to a gate starts at that gate.
 const WALKS_ROUTE_START_METERS = 40;
-// The most walks one answer draws: the latest ones. The numbers still count every visit.
+// The most walks one answer draws, and the most points in them: the latest ones. The numbers still
+// count every visit.
 const WALKS_DRAW_LIMIT = 400;
+const WALKS_DRAW_POINTS = 120000;
+// Visits whose readings are read at a time. A busy quarter has hundreds of thousands of readings,
+// more than the server's memory holds.
+const WALKS_BATCH = 50;
 
 /** The median of a list of numbers, or null for an empty list. */
 function walks_median(array $values): ?float
@@ -36,6 +41,28 @@ function walks_median(array $values): ?float
     $count = count($values);
     $middle = intdiv($count, 2);
     return $count % 2 === 1 ? (float) $values[$middle] : ($values[$middle - 1] + $values[$middle]) / 2;
+}
+
+/** walks_median() of numbers counted as number => how many times, for when there are too many to keep. */
+function walks_tally_median(array $tally): ?float
+{
+    if (!$tally) {
+        return null;
+    }
+    ksort($tally, SORT_NUMERIC);
+    $count = array_sum($tally);
+    $seen = 0;
+    $lower = null;
+    foreach ($tally as $value => $times) {
+        $seen += $times;
+        if ($lower === null && $seen > intdiv($count - 1, 2)) {
+            $lower = (float) $value;
+        }
+        if ($seen > intdiv($count, 2)) {
+            return ($lower + (float) $value) / 2;
+        }
+    }
+    return $lower;
 }
 
 /** Minutes to one decimal, or null. */
@@ -108,16 +135,96 @@ function walks_office_routes(array $routes, array $gates): array
 }
 
 /**
- * The Walking routes report for a period ("today", "week", "month", "quarter") and, optionally,
- * one office. Set the time zone before calling, as analytics_period_range() expects.
+ * The offices of each visit with more than one, in the order the visitor went to them (ONE_VISIT.md).
+ *
+ * @param int[] $visitIds
+ * @return array<int, array<int, array{code: string, arrived: ?int}>> visit id => offices
+ */
+function walks_visit_offices(mysqli $conn, array $visitIds): array
+{
+    if (!$visitIds) {
+        return [];
+    }
+    $offices = [];
+    $rows = $conn->query(
+        "SELECT visit_id, office_code, arrived_at FROM appointments
+         WHERE visit_id IN (" . implode(",", array_map("intval", $visitIds)) . ") AND status IN ('checked_in', 'completed')
+         ORDER BY visit_id, arrived_at IS NULL, arrived_at, id"
+    );
+    while ($rows && ($row = $rows->fetch_assoc())) {
+        $offices[(int) $row["visit_id"]][] = [
+            "code" => (string) $row["office_code"],
+            "arrived" => $row["arrived_at"] === null ? null : (int) strtotime((string) $row["arrived_at"]),
+        ];
+    }
+    return $offices;
+}
+
+/**
+ * The readings of these visits inside the campus, each visit's in order: [latitude, longitude,
+ * seconds since the check-in, accuracy]. The walk to and from the campus is left out.
+ *
+ * @param int[] $appointmentIds
+ * @param array<string, mixed> $campus from campus_map_load()
+ * @param int $outside counts the readings left out
+ * @return array<int, array<int, array{0: float, 1: float, 2: int, 3: ?float}>> appointment id => readings
+ */
+function walks_readings(mysqli $conn, array $appointmentIds, array $campus, int &$outside): array
+{
+    $readings = [];
+    $last = null;
+    $inside = true;
+    $result = $conn->query(
+        "SELECT l.appointment_id, l.latitude, l.longitude, l.accuracy, TIMESTAMPDIFF(SECOND, a.checked_in_at, l.recorded_at) AS seconds
+         FROM locations l
+         INNER JOIN appointments a ON a.id = l.appointment_id
+         LEFT JOIN visits v ON v.id = a.visit_id
+         WHERE l.appointment_id IN (" . implode(",", array_map("intval", $appointmentIds)) . ")
+           AND l.recorded_at >= a.checked_in_at
+           AND (a.completed_at IS NULL OR a.visit_id IS NOT NULL OR l.recorded_at <= a.completed_at)
+           AND (v.completed_at IS NULL OR l.recorded_at <= v.completed_at)
+           AND (l.accuracy IS NULL OR l.accuracy <= " . WALKS_MAX_ACCURACY_METERS . ")
+         ORDER BY l.appointment_id, l.recorded_at, l.id"
+    );
+    while ($row = $result->fetch_assoc()) {
+        $latitude = (float) $row["latitude"];
+        $longitude = (float) $row["longitude"];
+        // A phone standing still repeats its position: no need to look at it again.
+        if ($campus["configured"] && $last !== [$latitude, $longitude]) {
+            $inside = campus_contains($campus["boundary"], $latitude, $longitude);
+            $last = [$latitude, $longitude];
+        }
+        if (!$inside) {
+            $outside++;
+            continue;
+        }
+        $readings[(int) $row["appointment_id"]][] = [
+            $latitude,
+            $longitude,
+            (int) $row["seconds"],
+            $row["accuracy"] === null ? null : (float) $row["accuracy"],
+        ];
+    }
+    return $readings;
+}
+
+/**
+ * The Walking routes report for a period (analytics_period_range()) and, optionally, one office.
+ * Set the time zone before calling.
  *
  * @return array<string, mixed> the answer of admin_route_analytics.php
  */
-function walks_report(mysqli $conn, string $periodRequested, string $officeRequested): array
+function walks_report(mysqli $conn, string $period, string $office, string $from = "", string $to = ""): array
 {
-    [$period, $start, $now] = analytics_period_range($periodRequested);
+    [$period, $start, $end] = analytics_period_range($period, $from, $to);
+    return ["success" => true, "period" => $period] + walks_between($conn, $start, $end, $office);
+}
+
+/** The walks of the visitors who came in from $start to $end. A visitor who went to two offices is on the map of both. */
+function walks_between(mysqli $conn, DateTimeImmutable $start, DateTimeImmutable $end, string $officeRequested): array
+{
     $startSql = $start->format("Y-m-d H:i:s");
-    $endSql = $now->format("Y-m-d H:i:s");
+    $endSql = $end->format("Y-m-d H:i:s");
     $office = strtoupper(trim($officeRequested));
     if ($office !== "" && !isset(appointment_office_map()[$office])) {
         $office = "";
@@ -131,54 +238,25 @@ function walks_report(mysqli $conn, string $periodRequested, string $officeReque
     }, office_directions_load($conn));
 
     $stmt = $conn->prepare(
-        "SELECT l.appointment_id, a.office_code, a.checked_in_at, a.arrived_at,
-                l.latitude, l.longitude, l.accuracy, l.recorded_at
-         FROM locations l
-         INNER JOIN appointments a ON a.id = l.appointment_id
+        "SELECT a.id, a.visit_id, a.office_code, a.checked_in_at, a.arrived_at
+         FROM appointments a
          WHERE a.checked_in_at BETWEEN ? AND ?
-           AND l.recorded_at >= a.checked_in_at
-           AND (a.completed_at IS NULL OR l.recorded_at <= a.completed_at)
-           AND (l.accuracy IS NULL OR l.accuracy <= ?)
-         ORDER BY a.checked_in_at ASC, l.appointment_id ASC, l.recorded_at ASC, l.id ASC"
+           AND EXISTS (SELECT 1 FROM locations l WHERE l.appointment_id = a.id)
+         ORDER BY a.checked_in_at, a.id"
     );
-    $maxAccuracy = WALKS_MAX_ACCURACY_METERS;
-    $stmt->bind_param("ssi", $startSql, $endSql, $maxAccuracy);
+    $stmt->bind_param("ss", $startSql, $endSql);
     $stmt->execute();
-    $result = $stmt->get_result();
-
-    $visits = [];
-    $outside = 0;
-    while ($row = $result->fetch_assoc()) {
-        $latitude = (float) $row["latitude"];
-        $longitude = (float) $row["longitude"];
-        // Only the campus: the walk to and from it is left out.
-        if ($campus["configured"] && !campus_contains($campus["boundary"], $latitude, $longitude)) {
-            $outside++;
-            continue;
-        }
-        $id = (int) $row["appointment_id"];
-        if (!isset($visits[$id])) {
-            $checkedIn = strtotime((string) $row["checked_in_at"]);
-            $arrived = $row["arrived_at"] === null ? false : strtotime((string) $row["arrived_at"]);
-            $visits[$id] = [
-                "office_code" => (string) ($row["office_code"] ?? ""),
-                "reached" => $arrived !== false,
-                // From the gate scan to "I'm here" (or the GPS seeing them arrive).
-                "minutes_to_office" => $arrived !== false && $checkedIn !== false && $arrived >= $checkedIn ? ($arrived - $checkedIn) / 60 : null,
-                "readings" => [],
-            ];
-        }
-        $visits[$id]["readings"][] = [
-            $latitude,
-            $longitude,
-            (int) strtotime((string) $row["recorded_at"]),
-            $row["accuracy"] === null ? null : (float) $row["accuracy"],
-        ];
-    }
+    $visits = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
     $stmt->close();
+    // The phone's readings are kept with the visit's first office; the others are looked up.
+    $visitOffices = walks_visit_offices($conn, array_values(array_filter(array_column($visits, "visit_id"))));
 
     $destinations = [];
+    // The walks to draw: the latest ones. $walkCount and $pointCount say how many there are in all, and here.
     $walks = [];
+    $walkCount = 0;
+    $pointCount = 0;
+    $outside = 0;
     $gateEntries = array_fill(0, count($gates), 0);
     $gateExits = array_fill(0, count($gates), 0);
     $minutes = [];
@@ -187,30 +265,50 @@ function walks_report(mysqli $conn, string $periodRequested, string $officeReque
     $reached = 0;
     $readingsUsed = 0;
     $gapCount = 0;
-    foreach ($visits as $visit) {
-        $readings = $visit["readings"];
+    foreach ($visits as $number => $visit) {
+        if ($number % WALKS_BATCH === 0) {
+            $batch = walks_readings($conn, array_column(array_slice($visits, $number, WALKS_BATCH), "id"), $campus, $outside);
+        }
+        $readings = $batch[(int) $visit["id"]] ?? [];
         if (count($readings) < 2) {
             continue;
         }
-        $code = $visit["office_code"];
+        $checkedIn = (int) strtotime((string) $visit["checked_in_at"]);
+        $offices = $visitOffices[(int) ($visit["visit_id"] ?? 0)] ?? [[
+            "code" => (string) ($visit["office_code"] ?? ""),
+            "arrived" => $visit["arrived_at"] === null ? null : (int) strtotime((string) $visit["arrived_at"]),
+        ]];
+        $first = $offices[0];
+        // From the gate scan to "I'm here" (or the GPS seeing them arrive) at the first office.
+        $toOffice = $first["arrived"] !== null && $first["arrived"] >= $checkedIn ? ($first["arrived"] - $checkedIn) / 60 : null;
         // Offices are listed for the whole period, so the list can switch between them.
-        $destinations[$code] = $destinations[$code] ?? ["visits" => 0, "reached" => 0, "minutes" => []];
-        $destinations[$code]["visits"]++;
-        $destinations[$code]["reached"] += $visit["reached"] ? 1 : 0;
-        if ($visit["minutes_to_office"] !== null) {
-            $destinations[$code]["minutes"][] = $visit["minutes_to_office"];
+        $atOffice = false;
+        foreach ($offices as $index => $stop) {
+            $code = $stop["code"];
+            $destinations[$code] = $destinations[$code] ?? ["visits" => 0, "reached" => 0, "minutes" => []];
+            $destinations[$code]["visits"]++;
+            $destinations[$code]["reached"] += $stop["arrived"] !== null ? 1 : 0;
+            if ($index === 0 && $toOffice !== null) {
+                $destinations[$code]["minutes"][] = $toOffice;
+            }
+            $atOffice = $atOffice || ($code === $office && $stop["arrived"] !== null);
         }
-        if ($office !== "" && $code !== $office) {
+        if ($office !== "" && !in_array($office, array_column($offices, "code"), true)) {
             continue;
         }
+        $walkReached = $office === "" ? $first["arrived"] !== null : $atOffice;
+        // The time from the gate is only known for the first office.
+        $walkMinutes = $office === "" || $first["code"] === $office ? $toOffice : null;
+        $code = $first["code"];
 
         $points = [];
         $gaps = [];
+        $itsAccuracies = [];
         $previous = null;
         foreach ($readings as $index => $reading) {
             $seconds = $index > 0 ? $reading[2] - $readings[$index - 1][2] : 0;
             if ($index > 0) {
-                $intervals[] = $seconds;
+                $intervals[$seconds] = ($intervals[$seconds] ?? 0) + 1;
             }
             // The phone repeats its last reading while the visitor stands still: draw it once.
             if ($previous !== null && $reading[0] === $previous[0] && $reading[1] === $previous[1]) {
@@ -224,7 +322,8 @@ function walks_report(mysqli $conn, string $periodRequested, string $officeReque
                 }
             }
             if ($reading[3] !== null) {
-                $accuracies[] = $reading[3];
+                $accuracies[(string) $reading[3]] = ($accuracies[(string) $reading[3]] ?? 0) + 1;
+                $itsAccuracies[] = $reading[3];
             }
             $points[] = [round($reading[0], 7), round($reading[1], 7)];
             $previous = $reading;
@@ -232,9 +331,9 @@ function walks_report(mysqli $conn, string $periodRequested, string $officeReque
 
         $readingsUsed += count($readings);
         $gapCount += count($gaps);
-        $reached += $visit["reached"] ? 1 : 0;
-        if ($visit["minutes_to_office"] !== null) {
-            $minutes[] = $visit["minutes_to_office"];
+        $reached += $walkReached ? 1 : 0;
+        if ($walkMinutes !== null) {
+            $minutes[] = $walkMinutes;
         }
         $entry = walks_nearest_gate($gates, $readings[0], "in");
         if ($entry !== null) {
@@ -246,13 +345,23 @@ function walks_report(mysqli $conn, string $periodRequested, string $officeReque
         }
         $walks[] = [
             "office_code" => $code,
+            "offices" => array_values(array_unique(array_column($offices, "code"))),
+            "at" => date("Y-m-d H:i:s", $checkedIn),
+            "gate_in" => $entry,
+            "gate_out" => $exit,
             "points" => $points,
             "gaps" => $gaps,
             "readings" => count($readings),
-            "reached" => $visit["reached"],
+            "accuracy" => $itsAccuracies ? (int) round(walks_median($itsAccuracies)) : null,
+            "reached" => $walkReached,
             "minutes_on_campus" => (int) round(($readings[count($readings) - 1][2] - $readings[0][2]) / 60),
-            "minutes_to_office" => walks_minutes($visit["minutes_to_office"]),
+            "minutes_to_office" => walks_minutes($walkMinutes),
         ];
+        $walkCount++;
+        $pointCount += count($points);
+        while (count($walks) > WALKS_DRAW_LIMIT || ($pointCount > WALKS_DRAW_POINTS && count($walks) > 1)) {
+            $pointCount -= count(array_shift($walks)["points"]);
+        }
     }
 
     $officeRoutes = walks_office_routes($routes, $gates);
@@ -290,6 +399,7 @@ function walks_report(mysqli $conn, string $periodRequested, string $officeReque
         if (count($route["points"]) >= 2) {
             $routeLines[] = [
                 "name" => $route["name"],
+                "office_code" => (string) $route["office_code"],
                 "points" => array_map(function ($point): array {
                     return [(float) $point[0], (float) $point[1]];
                 }, $route["points"]),
@@ -298,27 +408,25 @@ function walks_report(mysqli $conn, string $periodRequested, string $officeReque
     }
 
     return [
-        "success" => true,
-        "period" => $period,
         "office" => $office,
         "range" => ["start" => $startSql, "end" => $endSql],
         "campus_configured" => $campus["configured"],
         "summary" => [
-            "visits" => count($walks),
-            "walks_drawn" => min(count($walks), WALKS_DRAW_LIMIT),
+            "visits" => $walkCount,
+            "walks_drawn" => count($walks),
             "reached" => $reached,
             "median_minutes" => walks_minutes(walks_median($minutes)),
             "fastest_minutes" => $minutes ? walks_minutes(min($minutes)) : null,
             "slowest_minutes" => $minutes ? walks_minutes(max($minutes)) : null,
-            "accuracy_meters" => $accuracies ? (int) round(walks_median($accuracies)) : null,
-            "reading_seconds" => $intervals ? (int) round(walks_median($intervals)) : null,
+            "accuracy_meters" => $accuracies ? (int) round(walks_tally_median($accuracies)) : null,
+            "reading_seconds" => $intervals ? (int) round(walks_tally_median($intervals)) : null,
             "readings" => $readingsUsed,
             "readings_outside_campus" => $outside,
             "gaps" => $gapCount,
             "accuracy_limit_meters" => WALKS_MAX_ACCURACY_METERS,
         ],
         // The latest walks when there are more than the map draws.
-        "walks" => array_slice($walks, -WALKS_DRAW_LIMIT),
+        "walks" => $walks,
         "destinations" => $destinationRows,
         "quiet_offices" => $quiet,
         "gates" => $gateRows,

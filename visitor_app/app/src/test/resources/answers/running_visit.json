@@ -1,0 +1,42 @@
+{
+ "success": true,
+ "data": {
+  "visit": {
+   "appointment_id": 326,
+   "visit_id": null,
+   "number": "V-2026-02046",
+   "checked_in_at": "2026-12-28 17:32:10",
+   "site": "New Site",
+   "paused_at": null,
+   "qr_payload": "isatu-visitor://pass?token=sample",
+   "here_id": 326,
+   "next_id": null,
+   "later_id": null,
+   "can_add": true,
+   "offices": [
+    {
+     "appointment_id": 326,
+     "office": {
+      "code": "IT",
+      "name": "CCI IT Office"
+     },
+     "site": "New Site",
+     "past_gate": false,
+     "person": {
+      "id": 184,
+      "name": "Maria Santos",
+      "before": null
+     },
+     "visit_type": "appointment",
+     "scheduled_start_at": "2026-12-28 17:22:00",
+     "scheduled_end_at": "2026-12-28 17:52:00",
+     "state": "here",
+     "line": "Since 5:42 PM",
+     "walk_in_time": null,
+     "added_by": null,
+     "can_remove": false
+    }
+   ]
+  }
+ }
+}

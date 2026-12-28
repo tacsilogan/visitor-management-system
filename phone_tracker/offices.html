@@ -6,7 +6,7 @@
     <!-- Phone numbers stay plain text: this page has no call feature. -->
     <meta name="format-detection" content="telephone=no">
     <title>ISATU Office Personnel Dashboard</title>
-    <link rel="stylesheet" href="style.css?v=20261214-1">
+    <link rel="stylesheet" href="style.css?v=20261228-9">
 </head>
 <body class="admin-page office-page" data-office-current="today">
     <header class="admin-topbar">
@@ -46,6 +46,10 @@
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5M5.5 10v10h13V10"/></svg>
                     <span>Today</span>
                 </button>
+                <button class="admin-nav-item ofc-nav-inside" type="button" data-office-view="inside">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M3 12h11M10 8l4 4-4 4"/></svg>
+                    <span>Inside now</span>
+                </button>
                 <button class="admin-nav-item" type="button" data-office-view="requests">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h5l1.5 3h5l1.5-3h5"/><path d="M5.5 5h13L21 13v6H3v-6z"/></svg>
                     <span>Requests</span>
@@ -58,6 +62,10 @@
                 <button class="admin-nav-item" type="button" data-office-view="hours">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
                     <span>Hours</span>
+                </button>
+                <button class="admin-nav-item ofc-nav-people" type="button" data-office-view="people">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10.5" r="2.3"/><path d="M5.5 16.5a3.5 3.5 0 0 1 7 0M15 9.5h3.5M15 13.5h3.5"/></svg>
+                    <span>People to visit</span>
                 </button>
                 <button class="admin-nav-item ofc-nav-menu" type="button" data-office-view="menu">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
@@ -75,6 +83,7 @@
             <section class="admin-view ofc-page" id="officeTodayView" data-office-panel="today">
                 <div class="ofc-head-row">
                     <div><p class="admin-eyebrow" id="officeTodayDate">Today</p><h1 class="ofc-title">Today</h1></div>
+                    <button class="ofc-btn is-primary ofc-walked" type="button" data-office-view="inside"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M3 12h11M10 8l4 4-4 4"/></svg>Someone walked in</button>
                     <section class="ofc-status" data-status-card aria-live="polite">
                         <span class="ofc-status-dot" aria-hidden="true"></span>
                         <span class="ofc-status-copy"><strong data-status-title>Loading…</strong><small data-status-sub></small></span>
@@ -85,7 +94,7 @@
                 <div class="ofc-glance" aria-label="Today at a glance">
                     <button class="is-amber" type="button" data-office-view="requests"><strong data-count="answer">0</strong><span>To answer</span></button>
                     <button class="is-green" type="button" data-jump="here"><strong data-count="here">0</strong><span>Here now</span></button>
-                    <button class="is-blue" type="button" data-jump="campus"><strong data-count="campus">0</strong><span>On campus</span></button>
+                    <button class="is-blue" type="button" data-jump="campus"><strong data-count="campus">0</strong><span>On the way</span></button>
                     <button type="button" data-jump="later"><strong data-count="later">0</strong><span>Later today</span></button>
                 </div>
 
@@ -103,8 +112,23 @@
                             <button class="ofc-link" type="button" data-office-view="visits" data-visits-tab="today">See all<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
                         </div>
                         <div class="ofc-tgroups" id="officeTodayGroups"><p class="ofc-empty">Loading…</p></div>
+                        <!-- Who is in (PEOPLE_AND_WALKINS.md): shown once the office has listed people to visit. -->
+                        <div class="ofc-tgroup ppl-in" id="officeWhoIsIn" hidden></div>
                     </section>
                 </div>
+            </section>
+
+            <!-- ================= INSIDE CAMPUS NOW (ONE_VISIT.md) ================= -->
+            <section class="admin-view ofc-page is-narrow" id="officeInsideView" data-office-panel="inside" hidden>
+                <div><h1 class="ofc-title">Inside campus now</h1><p class="ofc-note ofc-lead">Find the person in front of you, then tap Receive.</p></div>
+                <label class="ofc-find">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+                    <span class="sr-only">Search a name or visit number</span>
+                    <input id="officeInsideSearch" type="search" placeholder="Search a name or visit number" autocomplete="off">
+                </label>
+                <p class="admin-message is-error" id="officeInsideError" role="alert" hidden></p>
+                <ul class="ppl-list" id="officeInsideList"><li class="ofc-empty">Loading…</li></ul>
+                <p class="ofc-note">Offices see names only, not where people are or their contact number.</p>
             </section>
 
             <!-- ================= REQUESTS ================= -->
@@ -120,6 +144,7 @@
                         <button type="button" role="tab" data-request-tab="waiting" aria-selected="false">Waiting for visitor <span data-count="waiting">0</span></button>
                     </div>
                 </div>
+                <div class="ofc-fchips ppl-filter" id="officePersonChips" role="group" aria-label="Show requests for" hidden></div>
                 <p class="ofc-note" id="officeRequestNote">Soonest visit first. A request nobody answers expires when its time passes.</p>
                 <ul class="ofc-rlist is-grid" id="officeRequestList"></ul>
             </section>
@@ -214,6 +239,16 @@
                 <p class="admin-message is-error" id="officeAvailabilityError" role="alert" hidden></p>
             </section>
 
+            <!-- ================= PEOPLE TO VISIT ================= -->
+            <section class="admin-view ofc-page is-narrow" id="officePeopleView" data-office-panel="people" hidden>
+                <div class="ofc-head-row">
+                    <h1 class="ofc-title">People to visit</h1>
+                    <button class="ofc-btn is-primary" id="officeAddPersonBtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add a person</button>
+                </div>
+                <p class="ofc-note">Visitors can choose from this list when they book. They don't have to. These people don't need an account.</p>
+                <div id="officePeopleList"><p class="ofc-empty">Loading…</p></div>
+            </section>
+
             <!-- ================= MENU ================= -->
             <section class="admin-view ofc-page is-narrow" id="officeMenuView" data-office-panel="menu" hidden>
                 <div class="ofc-card ofc-account">
@@ -225,6 +260,11 @@
                     </div>
                 </div>
                 <ul class="ofc-menu-list">
+                    <li><button class="ofc-menu-item" type="button" data-office-view="people">
+                        <span class="ofc-menu-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10.5" r="2.3"/><path d="M5.5 16.5a3.5 3.5 0 0 1 7 0M15 9.5h3.5M15 13.5h3.5"/></svg></span>
+                        <span><strong>People to visit</strong><small>Add, edit, or set someone away</small></span>
+                        <svg class="ofc-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+                    </button></li>
                     <li><button class="ofc-menu-item" id="officeMenuProfile" type="button">
                         <span class="ofc-menu-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/></svg></span>
                         <span><strong>Edit profile</strong><small>Your photo</small></span>
@@ -282,7 +322,9 @@
             <button class="ofc-btn is-decline" id="openDeclineAppointmentBtn" type="button">Decline</button>
             <button class="ofc-btn" id="openRescheduleAppointmentBtn" type="button">Other time</button>
             <button class="ofc-btn is-approve" id="approveOfficeAppointmentBtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>Approve</button>
-            <button class="ofc-btn is-approve" id="completeOfficeStopBtn" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>Mark meeting done</button>
+            <button class="ofc-btn is-quiet" id="completeOfficeStopBtn" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>Meeting done</button>
+            <button class="ofc-btn is-primary" id="sendOnOfficeBtn" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>Send on</button>
+            <button class="ofc-btn is-approve" id="receiveOfficeBtn" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>Receive</button>
             <button class="ofc-btn is-primary" id="officeGoingBtn" type="button" hidden>Someone is going</button>
         </footer>
     </dialog>
@@ -472,6 +514,8 @@
     <script src="dialogs.js?v=20261107-3"></script>
     <script src="auth_ui.js?v=20261003-1"></script>
     <script src="account_security.js?v=20261107-3"></script>
-    <script src="offices.js?v=20261212-1"></script>
+    <script src="office_people.js?v=20261228-9"></script>
+    <script src="send_on.js?v=20261228-9"></script>
+    <script src="offices.js?v=20261228-9"></script>
 </body>
 </html>

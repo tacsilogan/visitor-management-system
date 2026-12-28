@@ -1,9 +1,10 @@
 # Going on to the next office
 
-A visit can have two or three office stops (`MULTI_STOP_VISITS.md`). When one meeting ends, the
-visitor app (0.15.0) says so and shows the way to the next office, along the same walkways the
-map uses. On the website, **Campus map** shows the administrator whether that way exists:
-offices are joined only where their routes meet (`CAMPUS_ROUTES.md`). No database change.
+A visit can have several offices: two or three booked together (`MULTI_STOP_VISITS.md`), and more
+added while the visitor is inside (`ONE_VISIT.md`). When one meeting ends, the visitor app (0.15.0)
+says so and shows the way to the next office, along the same walkways the map uses. On the website,
+**Campus map** shows the administrator whether that way exists: offices are joined only where their
+routes meet (`CAMPUS_ROUTES.md`). No database change.
 
 Since app 0.16.0, a next office at the other site shows "At the New Site" and **Your way**: out by
 that site's way out, across, in by the other site's way in (`GATE_TYPES.md`).
@@ -12,12 +13,15 @@ that site's way out, across, in by the other site's way in (`GATE_TYPES.md`).
 
 | How | What the server records | What the app does |
 |---|---|---|
-| The office presses **Mark meeting done** | `completed`, by that account | **Next stop** screen: "Meeting done · The office marked it done at 10:42 AM" |
-| Its booked time runs out first | `completed` at the booked end, by nobody (`appointment_maintenance.php`, about once a minute) | If the visitor reached that office, the app stays there and asks **Is your meeting over?** first |
+| The office presses **Meeting done** | `completed`, by that account | **Next stop** screen: "Meeting done · The office marked it done at 10:42 AM" |
+| The next office presses **Receive**, or the phone confirms the visitor is there | The office before is `completed` by itself (`done_how = next:CS`) | Nothing to ask: the visitor is at the next office already |
+| The guard lets the visitor through to the other site | The office they left is `completed` by itself (`done_how = gate`) | Goes on guiding to the next office |
+| Its booked time ran out 30 minutes ago, and nobody pressed anything | `completed` at the booked end, by nobody (`appointment_maintenance.php`, about once a minute) | If the visitor reached that office, the app stays there and asks **Is your meeting over?** first |
 | The visitor says it is over, before the office marks it | Nothing changes: the stop stays checked in until the office marks it. The office is reminded | **Next stop** screen: "Meeting over · They'll be reminded to mark it done" |
 
 `api/v1/campus_map.php` gives every stop `completed_at` and `completed_by`: `"staff"` when someone
-pressed it, `"schedule"` when the booked time ran out, `null` while the meeting goes on.
+pressed it, `"moved"` when the visitor was already on to the next office or site, `"schedule"` when the
+booked time ran out, `null` while the meeting goes on.
 
 ## Is your meeting over?
 
@@ -42,7 +46,8 @@ doesn't ask again.
   done for them. They are going on to Registrar's Office." A second request within 10 minutes
   answers `already_told: true` and sends nothing.
 - Writes **Said a meeting was over** to Activity.
-- Never changes the stop. Only the office ends a meeting.
+- Never changes the stop. It ends when the office presses **Meeting done**, or by itself when the next
+  office receives the visitor. A walk-in at the next office keeps its time from now on.
 
 On the office's **Today**, that visitor's row shows **Says the meeting is over · 3 min ago** in
 amber, above **Meeting done**.

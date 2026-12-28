@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . "/_appointments.php";
+require_once __DIR__ . "/_booking.php";
 
 function mobile_owned_visit(mysqli $conn, int $visitId, int $visitorUserId, bool $forUpdate = false): ?array
 {
@@ -20,6 +21,8 @@ function mobile_visit_payload(mysqli $conn, array $visit, bool $withDetails = tr
     $visitId = (int) $visit["id"];
     $status = (string) $visit["status"];
     $stops = visit_stops($conn, $visitId);
+    $moment = new DateTimeImmutable("now");
+    $flow = visit_flow($stops, $moment);
 
     // The stop the visitor should head to now: the earliest one still in progress on
     // campus, or before check-in, the first approved stop.
@@ -34,6 +37,10 @@ function mobile_visit_payload(mysqli $conn, array $visit, bool $withDetails = tr
 
     $qrPass = null;
     $window = in_array($status, ["open", "checked_in"], true) ? visit_pass_window($stops) : null;
+    // On campus with every office done, the guard still scans the pass on the way out.
+    if (!$window && $status === "checked_in") {
+        $window = [new DateTime((string) $visit["checked_in_at"]), new DateTime("today 23:59:59")];
+    }
     if ($window) {
         [$validFrom, $validUntil] = $window;
         $now = new DateTime("now");
@@ -58,13 +65,23 @@ function mobile_visit_payload(mysqli $conn, array $visit, bool $withDetails = tr
         "checkout_method" => isset($visit["checkout_method"]) ? (string) $visit["checkout_method"] : null,
         "tracking_appointment_id" => !empty($visit["tracking_appointment_id"]) ? (int) $visit["tracking_appointment_id"] : null,
         "current_stop_id" => $currentStopId,
+        // Out for now since then, with an office later today (ONE_VISIT.md).
+        "paused_at" => $visit["paused_at"] ?? null,
+        "here_stop_id" => $flow["here"] ? (int) $flow["here"]["id"] : null,
+        "next_stop_id" => $flow["next"] ? (int) $flow["next"]["id"] : null,
+        "can_add" => $status === "checked_in" && one_visit_ready($conn) && empty($visit["paused_at"]) && count($stops) < VISIT_MAX_OFFICES,
         "qr_pass" => $qrPass,
         // The people coming with the visitor, on the visit's one pass (GROUP_VISITS.md).
         "people" => visit_people_payloads(visit_people_list($conn, ["appointment_id" => null, "visit_id" => $visitId])),
         "people_editable" => $status === "open" && visit_people_schema_ready($conn),
-        "stops" => array_map(function (array $stop) use ($conn, $withDetails): array {
-            return mobile_appointment_payload($conn, $stop, $withDetails);
-        }, $stops),
+        "stops" => array_map(function (array $stop) use ($conn, $withDetails, $status, $flow, $moment): array {
+            return mobile_appointment_payload($conn, $stop, $withDetails) + [
+                // Where this office stands in the visit; only while the visitor is on campus.
+                "state" => $status === "checked_in" ? $stop["state"] : null,
+                "line" => $status === "checked_in" ? visit_stop_line($stop, $flow, $moment) : null,
+                "added_by" => $stop["added_by"] ?? null,
+            ];
+        }, $flow["stops"]),
     ];
 }
 
@@ -73,9 +90,12 @@ function mobile_visit_payload(mysqli $conn, array $visit, bool $withDetails = tr
  * or not at all.
  *
  * - Appointment visits: every stop needs an available slot, stops are at least
- *   VISIT_STOP_GAP_MINUTES apart, and none may clash with the visitor's other bookings.
- * - Walk-in visits: every office must be accepting visitors now. Stops are approved at
- *   once, keep the order the visitor chose, and share the one-hour walk-in pass window.
+ *   VISIT_STOP_GAP_MINUTES apart. A time near another booking is allowed (the app warns), and a
+ *   day can have more than one trip: they become one visit at the first scan.
+ * - Walk-in visits: every office must take walk-ins now. Stops are approved at once, keep
+ *   the order the visitor chose, and share the one-hour walk-in pass window. The first one
+ *   keeps the office's next free time; the others get theirs when the one before is done
+ *   (walk_in_service.php).
  */
 function mobile_create_visit(mysqli $conn, array $user, array $input): array
 {
@@ -131,6 +151,14 @@ function mobile_create_visit(mysqli $conn, array $user, array $input): array
         if (!$isWalkIn && (!$start || $start <= $now)) {
             $stopErrors["scheduled_start_at"] = "{$label}: choose a valid future time";
         }
+        $person = null;
+        if (isset($offices[$officeCode])) {
+            try {
+                $person = mobile_booking_person($conn, $raw["person_id"] ?? null, $officeCode);
+            } catch (InvalidArgumentException $error) {
+                $stopErrors["person_id"] = "{$label}: " . lcfirst($error->getMessage());
+            }
+        }
         foreach ($stopErrors as $field => $message) {
             $errors["stops.{$index}.{$field}"] = $message;
         }
@@ -140,6 +168,7 @@ function mobile_create_visit(mysqli $conn, array $user, array $input): array
         $seenOffices[$officeCode] = true;
         $stops[] = [
             "office_code" => $officeCode,
+            "person" => $person,
             "purpose" => $purpose,
             "subject" => $subject,
             "additional_details" => api_text($raw, "additional_details", 3000),
@@ -167,36 +196,25 @@ function mobile_create_visit(mysqli $conn, array $user, array $input): array
     if ($deviceName === "") {
         $deviceName = trim((string) ($user["device_name"] ?? "Android phone")) ?: "Android phone";
     }
+    if (one_visit_ready($conn) && mobile_joins_running_visit(visit_running_for($conn, $visitorUserId), $isWalkIn, $stops[0]["start"], $now)) {
+        throw new DomainException("You're on campus now. Add one office at a time, and it joins this visit.");
+    }
 
     $conn->begin_transaction();
     try {
-        // Serialize this visitor's bookings so two simultaneous requests cannot both
-        // pass the same-day and overlap checks below.
-        $lock = $conn->prepare("SELECT id FROM app_users WHERE id = ? FOR UPDATE");
-        $lock->bind_param("i", $visitorUserId);
-        $lock->execute();
-        $lock->close();
-
-        $existing = $conn->prepare(
-            "SELECT id FROM visits WHERE visitor_user_id = ? AND visit_date = ? AND status IN ('open', 'checked_in') LIMIT 1"
-        );
-        $existing->bind_param("is", $visitorUserId, $visitDate);
-        $existing->execute();
-        $hasVisit = (bool) $existing->get_result()->fetch_assoc();
-        $existing->close();
-        if ($hasVisit) {
-            throw new DomainException("You already have a multi-stop visit on this day. Cancel it first or book a separate appointment.");
-        }
-        // Walk-in stops share one window and are visited in the chosen order, so they
-        // are not checked for overlaps, as with a single walk-in pass.
-        foreach ($isWalkIn ? [] : $stops as $stop) {
-            $clash = visit_find_schedule_clash($conn, $visitorUserId, $stop["start"], $stop["end"]);
-            if ($clash) {
-                throw new DomainException(
-                    appointment_office_label($stop["office_code"]) . " at " . $stop["start"]->format("g:i A")
-                    . " is too close to your " . appointment_office_label((string) $clash["office_code"])
-                    . " visit at " . date("g:i A", (int) strtotime((string) $clash["scheduled_start_at"]))
-                );
+        // Two simultaneous requests can't both pass the limits or take the same time.
+        mobile_lock_booking($conn, $visitorUserId, array_column($stops, "office_code"));
+        $immutableNow = DateTimeImmutable::createFromMutable($now);
+        $device = walk_in_device_hash($user["installation_id"] ?? null);
+        $afterScan = $isWalkIn && mobile_walk_in_allowed($conn, $visitorUserId, $device, $immutableNow);
+        $firstOffer = $isWalkIn
+            ? walk_in_offer($conn, $stops[0]["office_code"], appointment_office_label($stops[0]["office_code"]), $stops[0]["person"], $immutableNow)
+            : null;
+        if (!$isWalkIn) {
+            mobile_booking_allowed($conn, $visitorUserId);
+            foreach ($stops as $stop) {
+                mobile_check_time($conn, $stop["office_code"], $stop["person"], $stop["start"], $stop["end"],
+                    appointment_office_label($stop["office_code"]) . ": ");
             }
         }
 
@@ -222,6 +240,9 @@ function mobile_create_visit(mysqli $conn, array $user, array $input): array
             $officeLabel = appointment_office_label($stop["office_code"]);
             $appointmentIds[] = mobile_insert_appointment($conn, $user, [
                 "office_code" => $stop["office_code"],
+                "person" => $stop["person"],
+                "walk_in_device" => $device,
+                "after_scan" => $afterScan,
                 "visit_type" => $isWalkIn ? "walk_in" : "appointment",
                 "purpose" => $stop["purpose"],
                 "subject" => $stop["subject"],
@@ -239,9 +260,13 @@ function mobile_create_visit(mysqli $conn, array $user, array $input): array
                 "notification_type" => $isWalkIn ? "walk_in_created" : "appointment_request",
                 "notification_title" => $isWalkIn ? "Walk-in visitor arriving" : "New appointment request",
                 "notification_text" => $isWalkIn
-                    ? "{$visitorName} created a walk-in pass for {$officeLabel}{$forPeople} ({$stopText})."
-                    : "{$visitorName} requested " . $stop["start"]->format("M j, Y g:i A") . "{$forPeople} ({$stopText}).",
+                    ? "{$visitorName} created a walk-in pass for " . ($stop["person"]["name"] ?? $officeLabel) . "{$forPeople} ({$stopText})."
+                    : "{$visitorName} requested " . $stop["start"]->format("M j, Y g:i A")
+                        . ($stop["person"] ? " with " . $stop["person"]["name"] : "") . "{$forPeople} ({$stopText}).",
             ]);
+        }
+        if ($firstOffer !== null && $firstOffer["blocked"] === null && !$afterScan) {
+            mobile_keep_walk_in_time($conn, $appointmentIds[0], $firstOffer, $immutableNow);
         }
         if ($people && visit_people_schema_ready($conn)) {
             visit_people_insert($conn, ["appointment_id" => null, "visit_id" => $visitId], $people);
@@ -265,27 +290,15 @@ function mobile_create_visit(mysqli $conn, array $user, array $input): array
 
 /**
  * Walk-in stops start now and share the same one-hour pass window as a single walk-in.
- * Each office must be accepting visitors; the visitor's chosen order is kept.
+ * Each office, and each person asked for, must take walk-ins now; the visitor's order is kept.
  */
 function mobile_prepare_walk_in_stops(mysqli $conn, array &$stops, DateTime $now): void
 {
     foreach ($stops as &$stop) {
-        $settings = office_availability_get_settings($conn, $stop["office_code"]);
-        if (empty($settings["accepting_visitors"])) {
-            $reason = trim((string) ($settings["unavailable_reason"] ?? ""));
-            throw new DomainException(
-                appointment_office_label($stop["office_code"]) . ": "
-                . ($reason !== "" ? $reason : "This office is not accepting visitors right now")
-            );
-        }
-        $blocked = office_walk_in_block_reason(
-            $conn,
-            $stop["office_code"],
-            appointment_office_label($stop["office_code"]),
-            DateTimeImmutable::createFromMutable($now)
-        );
-        if ($blocked !== null) {
-            throw new DomainException($blocked);
+        $offer = walk_in_offer($conn, $stop["office_code"], appointment_office_label($stop["office_code"]),
+            $stop["person"], DateTimeImmutable::createFromMutable($now));
+        if ($offer["blocked"] !== null) {
+            throw new DomainException($offer["blocked"]);
         }
         $stop["start"] = clone $now;
         $stop["end"] = (clone $now)->modify("+60 minutes");
@@ -332,10 +345,6 @@ function mobile_prepare_appointment_stops(mysqli $conn, array &$stops): void
                     . appointment_office_label($previous["office_code"]) . " stop before going to {$officeLabel}"
                 );
             }
-        }
-        $availability = office_availability_check($conn, $stop["office_code"], $stop["start"], $stop["end"]);
-        if (!$availability["available"]) {
-            throw new DomainException($officeLabel . ": " . $availability["message"]);
         }
     }
 }

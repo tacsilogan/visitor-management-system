@@ -52,7 +52,9 @@ import androidx.compose.material.icons.rounded.LocationOff
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.ZoomOutMap
 import androidx.compose.material3.AlertDialog
@@ -226,6 +228,8 @@ fun TrackingMapScreen(
     onAskForHelp: suspend (stopAppointmentId: Long, stepNumber: Int?) -> HelpResult,
     /** "Is your meeting over?" Yes: reminds the office of that stop to mark it done (NEXT_STOP.md). */
     onMeetingOver: (stopAppointmentId: Long) -> Unit = {},
+    /** "Add an office" to this visit (ONE_VISIT.md), or null when none can be added. */
+    onAddOffice: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -322,6 +326,7 @@ fun TrackingMapScreen(
                 bufferMeters = it.exitPolicy.boundaryBufferMeters,
                 minimumAccuracyMeters = it.exitPolicy.minimumAccuracyMeters,
                 exitSeconds = it.exitPolicy.outsideConfirmationSeconds,
+                keptVisit = it.exitPolicy.laterVisitAt?.let(::formatTimeOfDay),
             )
         }
     }
@@ -664,10 +669,12 @@ fun TrackingMapScreen(
             ended = when {
                 finished.status != "completed" -> MeetingEnd.VISITOR
                 endedBySchedule(finished) -> MeetingEnd.BOOKED_TIME
+                finished.completedBy == "moved" -> MeetingEnd.MOVED
                 else -> MeetingEnd.OFFICE
             },
             doneAt = finished.completedAt?.let { formatTimeOfDay(it) },
             next = next.toDirections(),
+            time = next.line.takeIf { next.state in setOf("way", "booked") && it.isNotBlank() },
             stopLabel = "Stop ${visibleStops.indexOfFirst { it.appointmentId == next.appointmentId } + 1} of ${visibleStops.size}",
             sameBuilding = same,
             leaveBuilding = finished.building.takeIf {
@@ -898,6 +905,7 @@ fun TrackingMapScreen(
                             null
                         },
                         directions = directions?.takeIf { (it.hasSteps || it.message.isNotBlank()) && !arrivedHere && !exitMode },
+                        onAddOffice = onAddOffice,
                         onHowToFind = {
                             if (directions?.hasSteps == true) {
                                 showStep(0)
@@ -976,6 +984,7 @@ fun TrackingMapScreen(
                                 mapBearing = mapBearing,
                                 unit = unit,
                                 exitSeconds = campusMap?.exitPolicy?.outsideConfirmationSeconds ?: 300,
+                                keptVisit = campusArea?.keptVisit,
                                 onAllowLocation = onRequestLocationPermission,
                                 onOpenLocationSettings = {
                                     context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
@@ -1127,6 +1136,7 @@ private fun GuidanceBanner(
     mapBearing: Float,
     unit: DistanceUnit,
     exitSeconds: Int,
+    keptVisit: String?,
     onAllowLocation: () -> Unit,
     onOpenLocationSettings: () -> Unit,
     onShowPass: (() -> Unit)?,
@@ -1231,7 +1241,7 @@ private fun GuidanceBanner(
                     }
                     GuidancePhase.OUTSIDE_CAMPUS -> {
                         BannerHeader(Icons.Rounded.Warning, "You're outside the campus")
-                        OutsideCountdown(snapshot.outsideSinceMillis, exitSeconds)
+                        OutsideCountdown(snapshot.outsideSinceMillis, exitSeconds, keptVisit)
                     }
                     GuidancePhase.NAVIGATING -> {
                         val route = snapshot.route
@@ -1363,15 +1373,16 @@ private fun RouteNavigatingContent(
 }
 
 @Composable
-private fun OutsideCountdown(outsideSinceMillis: Long?, exitSeconds: Int) {
+private fun OutsideCountdown(outsideSinceMillis: Long?, exitSeconds: Int, keptVisit: String?) {
     val now = rememberNow()
     val remaining = outsideSinceMillis?.let { exitSeconds - ((now - it) / 1000).toInt() }
     BannerText(
-        if (remaining != null && remaining > 0) {
-            "Go back inside within about ${formatClock(remaining)} or your visit ends automatically. " +
+        when {
+            keptVisit != null -> "Your $keptVisit visit is kept. Show your pass at the gate when you come back. " +
                 "Your position isn't shared while you're outside."
-        } else {
-            "Your visit ends automatically because you left the campus."
+            remaining != null && remaining > 0 -> "Go back inside within about ${formatClock(remaining)} or your visit ends automatically. " +
+                "Your position isn't shared while you're outside."
+            else -> "Your visit ends automatically because you left the campus."
         },
     )
 }
@@ -1470,6 +1481,7 @@ private fun VisitSheet(
     /** Set when the visitor can say the meeting here is over: it asks "Is your meeting over?". */
     onMeetingOver: (() -> Unit)?,
     directions: OfficeDirections?,
+    onAddOffice: (() -> Unit)?,
     onHowToFind: () -> Unit,
     onShowPass: () -> Unit,
     onToggleVoice: () -> Unit,
@@ -1595,13 +1607,29 @@ private fun VisitSheet(
             }
         }
 
+        // The kept time of a walk-in, and one more office without going back to the gate.
+        val now = visit.stops.firstOrNull { it.id == currentStopId } ?: visit.appointment
+        now?.walkInTime?.takeIf { now.state == "way" }?.let { time ->
+            when {
+                time.start != null && time.keptUntil != null && !time.sure -> Note("${formatTimeOfDay(time.start)}, kept until ${formatTimeOfDay(time.keptUntil)}", tone = NoteTone.GOLD, icon = Icons.Rounded.Schedule)
+                time.lost != null -> Note("The kept time has passed.", "You can still go, but you may wait.", NoteTone.AMBER)
+            }
+        }
+        onAddOffice?.let { add ->
+            OutlinedButton(onClick = add, colors = blueOutline(), modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, BorderSoft)) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Add an office", fontWeight = FontWeight.SemiBold)
+            }
+        }
+
         HorizontalDivider(color = BorderSoft)
         SheetSection("Your visit") {
             VisitTimes(visit, currentStopId, clockOffsetMillis)
             visit.reference?.let { SheetLine("Reference", it) }
         }
         if (visit.stops.size > 1) {
-            SheetSection("Office stops") { StopProgress(visit.stops, currentStopId, campusMap?.stops.orEmpty(), saidOver) }
+            SheetSection("Your offices") { StopProgress(visit.stops, currentStopId, campusMap?.stops.orEmpty(), saidOver) }
         }
         SheetSection("Directions") {
             Text(
@@ -1730,7 +1758,7 @@ private fun VisitTimes(visit: CampusVisit, currentStopId: Long?, clockOffsetMill
             val note = if (now < end) {
                 "Ends in ${formatDuration(end - now)}"
             } else {
-                "Ended ${formatDuration(now - end)} ago. When you're done, scan your pass at the gate."
+                "Ended ${formatDuration(now - end)} ago."
             }
             Text(note, style = MaterialTheme.typography.bodySmall, color = if (now < end) MutedInk else IsatuOrange)
         }
@@ -1773,8 +1801,13 @@ private fun StopProgress(stops: List<AppointmentDto>, currentStopId: Long?, plac
                     )
                     Text(
                         listOfNotNull(
-                            if (stop.visitType == "walk_in") "Walk-in" else formatTimeOfDay(stop.scheduledStartAt),
-                            if (over) "Over, the office will mark it done" else stopProgressLabel(stop.status, current),
+                            stop.line?.takeIf { it.isNotBlank() } ?: if (stop.visitType == "walk_in") "Walk-in" else formatTimeOfDay(stop.scheduledStartAt),
+                            when {
+                                over -> "Over, the office will mark it done"
+                                // Its line already says it: "Done 10:42 AM", "2:00 PM, waiting for the office".
+                                stop.state in setOf("done", "ask", "gone") -> null
+                                else -> stopProgressLabel(stop.status, current)
+                            },
                             place?.location?.takeIf { it.isNotBlank() },
                         ).joinToString(" • "),
                         style = MaterialTheme.typography.bodySmall,

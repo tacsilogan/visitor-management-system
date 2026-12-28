@@ -27,29 +27,17 @@ import ph.edu.isatu.visitor.data.ApiException
 import ph.edu.isatu.visitor.data.AppReleaseData
 import ph.edu.isatu.visitor.data.AppointmentDto
 import ph.edu.isatu.visitor.data.ArrivalRequest
-import ph.edu.isatu.visitor.data.AvailabilityData
 import ph.edu.isatu.visitor.data.CampusMapData
-import ph.edu.isatu.visitor.data.CreateAppointmentRequest
-import ph.edu.isatu.visitor.data.LocationConsentRequest
 import ph.edu.isatu.visitor.data.NotificationDto
 import ph.edu.isatu.visitor.data.OfficeDto
 import ph.edu.isatu.visitor.data.PersonRequest
 import ph.edu.isatu.visitor.data.RegisterRequest
+import ph.edu.isatu.visitor.data.RunningVisitDto
 import ph.edu.isatu.visitor.data.SignupCodeData
 import ph.edu.isatu.visitor.data.TrackingData
 import ph.edu.isatu.visitor.data.UserDto
 import ph.edu.isatu.visitor.data.VisitDto
-import ph.edu.isatu.visitor.data.VisitStopRequest
 import ph.edu.isatu.visitor.data.VisitorRepository
-
-/** Details carried into the booking form, so a visitor who rebooks has nothing to type again. */
-data class BookingPrefill(
-    val officeCode: String,
-    val purpose: String,
-    val subject: String,
-    val details: String,
-    val visitType: String = "appointment",
-)
 
 data class VisitorUiState(
     val signedIn: Boolean = false,
@@ -60,14 +48,18 @@ data class VisitorUiState(
     val noticeAgreementNeeded: Boolean = false,
     val offices: List<OfficeDto> = emptyList(),
     val appointments: List<AppointmentDto> = emptyList(),
+    /** The visit on campus now (ONE_VISIT.md), which offices can be added to. */
+    val runningVisit: RunningVisitDto? = null,
+    /** Book a visit, step by step. */
+    val booking: BookingState = BookingState(),
+    /** "Add an office" is open on the visit on campus. */
+    val adding: AddOfficeState? = null,
     val notifications: List<NotificationDto> = emptyList(),
     val unreadCount: Int = 0,
     val selectedAppointment: AppointmentDto? = null,
     val selectedVisit: VisitDto? = null,
-    val availability: AvailabilityData? = null,
-    /** Availability for multi-stop booking, keyed by [stopAvailabilityKey]. */
-    val stopAvailability: Map<String, AvailabilityData> = emptyMap(),
-    val bookingPrefill: BookingPrefill? = null,
+    /** The visit on screen was sent a moment ago: it opens with what happens next. */
+    val justBooked: Boolean = false,
     val tracking: TrackingData? = null,
     /** The campus map for the visit on screen (boundary, gates, destination). */
     val campusMap: CampusMapData? = null,
@@ -94,8 +86,6 @@ data class VisitorUiState(
  */
 data class AccountDeletion(val onCampus: Boolean = false, val busy: Boolean = false, val error: String? = null)
 
-fun stopAvailabilityKey(officeCode: String, date: String): String = "$officeCode|$date"
-
 /** A sign-up waiting for the 6-digit code that was emailed to [email]. */
 data class SignupProgress(
     val requestId: Long,
@@ -119,6 +109,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val repository: VisitorRepository = (application as VisitorApplication).repository
     private val _state = MutableStateFlow(VisitorUiState())
     val state: StateFlow<VisitorUiState> = _state.asStateFlow()
+
+    /** Book a visit, and "Add an office" to the visit on campus. */
+    val booking = BookingFlow(viewModelScope, repository, _state, ::readableError, ::refreshAppointments)
+    val addOffice = AddOfficeFlow(viewModelScope, repository, _state, ::readableError, ::refreshAppointments)
 
     /** Shown on the sign-in screen after the next sign-out, like "Your account was deleted." */
     private var signedOutMessage: String? = null
@@ -273,8 +267,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         busy = false,
                         user = profileData,
                         noticeAgreementNeeded = !repository.agreedToNotice(profileData),
-                        offices = officeData,
-                        appointments = appointmentData,
+                        offices = officeData.offices,
+                        appointments = appointmentData.appointments,
+                        runningVisit = appointmentData.runningVisit,
                         notifications = notificationData.notifications,
                         unreadCount = notificationData.unreadCount,
                         error = null,
@@ -337,51 +332,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearPeopleError() = _state.update { it.copy(peopleError = null) }
 
-    fun loadAvailability(officeCode: String, date: String) = launchTask {
-        val result = repository.availability(officeCode, date)
-        _state.update { it.copy(availability = result) }
-    }
-
-    fun clearAvailability() = _state.update { it.copy(availability = null) }
-
-    fun createAppointment(
-        visitType: String,
-        officeCode: String,
-        purpose: String,
-        subject: String,
-        details: String,
-        start: String,
-        end: String,
-        people: List<PersonRequest> = emptyList(),
-    ) = launchTask {
-        val appointment = repository.createAppointment(
-            CreateAppointmentRequest(
-                visitType = visitType,
-                officeCode = officeCode,
-                purpose = purpose.trim(),
-                subject = subject.trim(),
-                additionalDetails = details.trim(),
-                scheduledStartAt = start,
-                scheduledEndAt = end,
-                deviceName = repository.installationStore.deviceName,
-                locationConsent = LocationConsentRequest(true, BuildConfig.CONSENT_VERSION),
-                people = people,
-            ),
-        )
-        _state.update {
-            it.copy(
-                selectedAppointment = appointment,
-                availability = null,
-                message = if (visitType == "walk_in") {
-                    "Walk-in pass ready. Present it to Security with a valid ID."
-                } else {
-                    "Appointment request submitted for office review."
-                },
-            )
-        }
-        refreshAppointments()
-    }
-
     fun openAppointment(id: Long) = launchTask {
         val appointment = repository.appointment(id)
         val visit = appointment.visit
@@ -393,13 +343,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val tracking = if (appointment.status == "checked_in") {
             runCatching { repository.tracking(id) }.getOrNull()
         } else null
-        _state.update { it.copy(selectedAppointment = appointment, tracking = tracking) }
+        _state.update { it.copy(selectedAppointment = appointment, justBooked = false, tracking = tracking) }
     }
 
     fun closeAppointment() = _state.update {
         val inVisit = it.selectedVisit != null
         it.copy(
             selectedAppointment = null,
+            justBooked = false,
             tracking = if (inVisit) it.tracking else null,
             campusMap = if (inVisit) it.campusMap else null,
         )
@@ -407,8 +358,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openVisit(id: Long) = launchTask { loadVisit(id) }
 
+    /** The map of the visit on campus now, or its pass while the visitor is out for now. */
+    fun openRunningVisit() {
+        val running = _state.value.runningVisit ?: return
+        if (running.visitId != null) openVisit(running.visitId) else openAppointment(running.appointmentId)
+    }
+
     fun closeVisit() = _state.update {
-        it.copy(selectedVisit = null, selectedAppointment = null, tracking = null, campusMap = null)
+        it.copy(selectedVisit = null, selectedAppointment = null, justBooked = false, tracking = null, campusMap = null)
     }
 
     /**
@@ -509,7 +466,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun loadVisit(id: Long) {
         val visit = repository.visit(id)
         val tracking = visitTracking(visit)
-        _state.update { it.copy(selectedVisit = visit, selectedAppointment = null, tracking = tracking) }
+        _state.update { it.copy(selectedVisit = visit, selectedAppointment = null, justBooked = false, tracking = tracking) }
     }
 
     private suspend fun visitTracking(visit: VisitDto): TrackingData? {
@@ -517,27 +474,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return if (visit.status == "checked_in" && trackingId != null) {
             runCatching { repository.tracking(trackingId) }.getOrNull()
         } else null
-    }
-
-    fun loadStopAvailability(officeCode: String, date: String) = launchTask(showBusy = false) {
-        val result = repository.availability(officeCode, date)
-        _state.update { it.copy(stopAvailability = it.stopAvailability + (stopAvailabilityKey(officeCode, date) to result)) }
-    }
-
-    fun createVisit(visitType: String, stops: List<VisitStopRequest>, people: List<PersonRequest> = emptyList()) = launchTask {
-        val visit = repository.createVisit(visitType, stops, people)
-        _state.update {
-            it.copy(
-                selectedVisit = visit,
-                stopAvailability = emptyMap(),
-                message = if (visitType == "walk_in") {
-                    "Walk-in pass ready for every office. Present it to Security with a valid ID."
-                } else {
-                    "Visit submitted. Each office reviews its own stop; your pass appears after the first approval."
-                },
-            )
-        }
-        refreshAppointments()
     }
 
     fun cancelVisit(id: Long, reason: String) = launchTask {
@@ -555,6 +491,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             if (_state.value.selectedAppointment?.id != id) return@launch
             val appointment = runCatching { repository.appointment(id) }.getOrNull() ?: return@launch
             if (_state.value.selectedAppointment?.id != id) return@launch
+            // An office was added on campus, or the scan joined another booking: show the whole visit.
+            val visit = appointment.visit
+            if (visit != null && visit.status == "checked_in" && _state.value.selectedVisit == null) {
+                runCatching { loadVisit(visit.id) }
+                return@launch
+            }
             val tracking = if (appointment.status == "checked_in") {
                 runCatching { repository.tracking(id) }.getOrNull()
             } else null
@@ -587,29 +529,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Declines every proposed time and opens the booking form with this request's office,
-     * purpose, and subject already filled in, so the visitor only picks a new time.
+     * Declines every proposed time and opens the booking steps at the time, with this request's
+     * other answers kept.
      */
     fun declineAndRebook(proposalId: Long, appointment: AppointmentDto) = launchTask {
         repository.respondToReschedule(proposalId, "decline", null)
         _state.update {
             it.copy(
-                message = "Proposed times declined. Pick a new time below.",
                 selectedAppointment = null,
                 selectedVisit = null,
+                justBooked = false,
                 tracking = null,
-                bookingPrefill = BookingPrefill(
-                    officeCode = appointment.office.code,
-                    purpose = appointment.purpose,
-                    subject = appointment.subject,
-                    details = appointment.additionalDetails,
-                ),
             )
         }
+        booking.startFrom(appointment)
         refreshAppointments()
     }
 
-    fun consumeBookingPrefill() = _state.update { it.copy(bookingPrefill = null) }
+    /** "Choose another time" on a declined request. */
+    fun bookAgain(appointment: AppointmentDto) {
+        _state.update { it.copy(selectedAppointment = null, selectedVisit = null, justBooked = false, tracking = null) }
+        booking.startFrom(appointment)
+    }
 
     fun refreshTracking(id: Long) = launchTask {
         _state.update { it.copy(tracking = repository.tracking(id)) }
@@ -632,7 +573,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val data = runCatching { repository.notifications() }.getOrNull() ?: return@launch
             val previousNewest = _state.value.notifications.maxOfOrNull { it.id } ?: 0L
             _state.update { it.copy(notifications = data.notifications, unreadCount = data.unreadCount) }
-            if ((data.notifications.maxOfOrNull { it.id } ?: 0L) > previousNewest) refreshAppointments()
+            // On campus, the kept time and the next office change by the minute.
+            if ((data.notifications.maxOfOrNull { it.id } ?: 0L) > previousNewest || _state.value.runningVisit != null) refreshAppointments()
         }
     }
 
@@ -703,8 +645,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun refreshAppointments() {
         viewModelScope.launch {
-            runCatching { repository.appointments() }.onSuccess { appointments ->
-                _state.update { it.copy(appointments = appointments) }
+            runCatching { repository.appointments() }.onSuccess { data ->
+                _state.update { it.copy(appointments = data.appointments, runningVisit = data.runningVisit) }
             }
         }
     }

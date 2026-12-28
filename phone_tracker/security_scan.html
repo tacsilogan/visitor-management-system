@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#0755b5">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <title>Scan Visitor Pass | ISATU Security Dashboard</title>
-    <link rel="stylesheet" href="style.css?v=20261214-1">
+    <link rel="stylesheet" href="style.css?v=20261228-9">
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 </head>
 <body class="admin-page security-page security-scan-page">
@@ -162,6 +162,8 @@
                             <div class="security-checkout" id="checkoutPanel" hidden>
                                 <p class="security-checkout-stay" id="checkoutStay" hidden></p>
                                 <ul class="security-checkout-warnings" id="checkoutWarnings" hidden></ul>
+                                <!-- An office is left for later today (ONE_VISIT.md): the visit can be kept. -->
+                                <button class="security-checkout-button security-keep-button" id="keepVisitBtn" type="button" hidden>Out for now, keep the visit</button>
                                 <button class="security-checkout-button" id="confirmCheckoutBtn" type="button">
                                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg>
                                     <span>Check out visitor</span>
@@ -175,6 +177,7 @@
                                     <span>Let through</span>
                                 </button>
                                 <small id="gatePassNote"></small>
+                                <button class="security-gatepass-checkout is-keep" id="gatePassKeepBtn" type="button" hidden>Out for now, keep the visit</button>
                                 <button class="security-gatepass-checkout" id="gatePassCheckoutBtn" type="button">Check out instead</button>
                                 <small id="gatePassCheckoutNote"></small>
                             </div>
@@ -207,7 +210,7 @@
                         <div>
                             <strong id="gateScanTitle">Visitor has no QR code?</strong>
                             <small>No app, an iPhone, or no tracking wanted: register them here. They are checked in and not tracked.</small>
-                            <small>Booked, but can't show the pass? <a href="dashboard.html">Find their booking on the dashboard.</a></small>
+                            <small>Booked, or inside already? <a href="dashboard.html#visitors">No QR? Find the name.</a></small>
                         </div>
                         <button class="admin-primary-button" type="button" id="gateRegisterBtn">Register at the gate</button>
                     </section>
@@ -266,10 +269,10 @@
 
     <script src="auth.js?v=20261110-1"></script>
     <script src="dialogs.js?v=20261107-3"></script>
-    <script src="gate_register.js?v=20261128-1"></script>
+    <script src="gate_register.js?v=20261228-9"></script>
     <script src="auth_ui.js?v=20261003-1"></script>
     <script src="account_security.js?v=20261107-3"></script>
     <script src="id_check.js?v=20261128-1"></script>
-    <script src="security_scan.js?v=20261212-1"></script>
+    <script src="security_scan.js?v=20261228-9"></script>
 </body>
 </html>

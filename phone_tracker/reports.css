@@ -1,0 +1,942 @@
+/*
+ * The Admin's Reports page and the report viewer (reports.js, REPORTS.md). The colors and buttons
+ * are the dashboard's own (style.css, "ofc-" parts).
+ */
+
+/* ---------- The page ---------- */
+
+.rp-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.rp-head-act {
+    display: flex;
+    gap: 10px;
+}
+
+.office-page .rp select,
+.office-page .rp input[type="date"] {
+    width: auto;
+    max-width: 100%;
+    min-height: 44px;
+    padding: 8px 12px;
+    border: 1px solid #c4ccd8;
+    border-radius: 12px;
+    background: #ffffff;
+    color: var(--ofc-ink);
+    font-size: 13.5px;
+}
+
+.rp-periods {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.office-page .rp-periods button {
+    min-height: 44px;
+    padding: 6px 16px;
+    border: 1px solid var(--ofc-line);
+    border-radius: 22px;
+    background: #ffffff;
+    color: var(--ofc-ink);
+    font-size: 13.5px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.office-page .rp-periods button:hover {
+    border-color: var(--ofc-blue);
+}
+
+.office-page .rp-periods button[aria-pressed="true"] {
+    border-color: var(--ofc-blue);
+    background: var(--ofc-blue);
+    color: #ffffff;
+}
+
+.rp-dates {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 12px;
+    padding: 14px 16px;
+    border: 1px solid var(--ofc-line);
+    border-radius: 16px;
+    background: #ffffff;
+}
+
+.office-page .rp-dates label {
+    display: grid;
+    gap: 4px;
+    color: var(--ofc-ink);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.rp-dates .rp-error {
+    flex-basis: 100%;
+    margin: 0;
+    color: var(--ofc-red);
+    font-size: 13px;
+}
+
+.rp-body {
+    display: grid;
+    min-width: 0;
+    gap: 16px;
+}
+
+.rp-kpis {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.rp-kpi {
+    padding: 14px 16px;
+    border: 1px solid var(--ofc-line);
+    border-radius: 16px;
+    background: #ffffff;
+}
+
+.rp-kpi span {
+    color: var(--ofc-muted);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.rp-kpi strong {
+    display: block;
+    color: var(--ofc-ink);
+    font-size: 25px;
+    line-height: 1.35;
+}
+
+.rp-kpi small {
+    display: block;
+    color: var(--ofc-text);
+    font-size: 12.5px;
+    line-height: 1.5;
+}
+
+.rp-card {
+    display: grid;
+    min-width: 0;
+    align-content: start;
+    gap: 12px;
+    padding: 14px 18px 18px;
+    border: 1px solid var(--ofc-line);
+    border-radius: 16px;
+    background: #ffffff;
+}
+
+.rp-card > * {
+    min-width: 0;
+}
+
+.rp-card-head {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    gap: 8px;
+}
+
+.rp-card-head h2 {
+    min-width: 0;
+    flex: 1;
+}
+
+.office-page .rp-card-head .ofc-btn {
+    border-width: 1px;
+}
+
+.office-page .rp-card-head .ofc-btn.is-quiet {
+    border-color: transparent;
+    background: none;
+    color: var(--ofc-blue);
+}
+
+.office-page .rp .ofc-btn:not(.is-primary):hover {
+    background: #eff4fb;
+}
+
+.rp-stand,
+.rp-bars,
+.rp-says {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.rp-stand {
+    gap: 8px;
+}
+
+.rp-stand li {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 12px;
+    border-radius: 12px;
+    background: var(--ofc-bg);
+    color: var(--ofc-text);
+    font-size: 13.5px;
+    line-height: 1.5;
+}
+
+.rp-stand b,
+.rp-says b {
+    color: var(--ofc-ink);
+    font-weight: 600;
+}
+
+.ofc-main .rp-stand svg {
+    box-sizing: content-box;
+    width: 18px;
+    height: 18px;
+    padding: 7px;
+    border-radius: 9px;
+    background: #ffffff;
+    color: var(--ofc-blue);
+}
+
+.rp-columns {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.rp-column {
+    display: grid;
+    min-width: 0;
+    align-content: start;
+    gap: 16px;
+}
+
+/* The dashboard's icons are small and drawn in lines; these drawings are not icons. */
+.ofc-main .rp-chart svg,
+.ofc-main .rp-map svg,
+.ofc-main .rp-map-key svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    fill: #000000;
+    stroke: none;
+}
+
+.rp-hit:hover {
+    fill: rgba(7, 85, 181, 0.08);
+}
+
+.rp-bars {
+    gap: 12px;
+}
+
+.rp-bars li {
+    display: grid;
+    align-items: baseline;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 1px 12px;
+    font-size: 13.5px;
+}
+
+.rp-bars b {
+    color: var(--ofc-ink);
+    font-weight: 600;
+}
+
+.rp-bars b + b {
+    font-weight: 700;
+}
+
+.rp-bars.has-notes li:not(.ofc-note) {
+    grid-template-columns: minmax(0, 1fr) auto 30px;
+}
+
+.rp-bars.has-notes b + b {
+    grid-column: 3;
+    text-align: right;
+}
+
+.rp-bars small {
+    grid-column: 2;
+    grid-row: 1;
+    color: var(--ofc-muted);
+    font-size: 12.5px;
+}
+
+.rp-bars i {
+    height: 10px;
+    margin-top: 3px;
+    border-radius: 5px;
+    background: #eceff4;
+    grid-column: 1 / -1;
+    overflow: hidden;
+}
+
+.rp-bars i::before {
+    display: block;
+    width: var(--v);
+    height: 100%;
+    border-radius: 5px;
+    background: var(--ofc-blue);
+    content: "";
+}
+
+.rp-under {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 16px;
+    margin-block: -6px -8px;
+}
+
+.office-page .rp-under .ofc-link {
+    min-height: 44px;
+}
+
+.rp-map {
+    border-radius: 12px;
+    overflow-x: auto;
+}
+
+.rp-map-foot {
+    display: grid;
+    align-items: start;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: 12px 32px;
+}
+
+.rp-map-key small {
+    display: block;
+    margin-top: 4px;
+}
+
+.rp-says {
+    gap: 6px;
+    color: var(--ofc-text);
+    font-size: 13.5px;
+    line-height: 1.5;
+}
+
+.rp-says li {
+    position: relative;
+    padding-left: 16px;
+}
+
+.rp-says li::before {
+    position: absolute;
+    top: 8px;
+    left: 2px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--ofc-blue);
+    content: "";
+}
+
+.rp-grid {
+    border: 1px solid var(--ofc-line);
+    border-radius: 12px;
+    overflow-x: auto;
+}
+
+.rp-table {
+    width: 100%;
+    border-collapse: collapse;
+    color: var(--ofc-text);
+    font-size: 13px;
+}
+
+.rp-table th {
+    padding: 9px 12px;
+    background: #0b2a5b;
+    color: #ffffff;
+    font-weight: 600;
+    text-align: left;
+    white-space: nowrap;
+}
+
+.rp-table td {
+    padding: 8px 12px;
+    border-top: 1px solid var(--ofc-line);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.rp-table .is-number {
+    text-align: right;
+}
+
+.rp-table .is-total td {
+    background: #eff4fb;
+    color: var(--ofc-ink);
+    font-weight: 600;
+}
+
+.rp-tip {
+    position: fixed;
+    z-index: 40;
+    padding: 6px 11px;
+    border-radius: 9px;
+    background: var(--ofc-ink);
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 600;
+    pointer-events: none;
+    white-space: nowrap;
+}
+
+/* Beside the X of the route map panel: the title takes the free space. */
+.ofc-sheet-head > div:has(+ .adm-routes-save) {
+    flex: 1;
+    min-width: 0;
+}
+
+/* ---------- The report viewer: the whole window ---------- */
+
+/* "Saved …" shows over the pages, not over the Download button. */
+.adm-page:has(.rp-viewer[open]) #admToast {
+    right: auto;
+    bottom: 24px;
+    left: 24px;
+}
+
+.rp-viewer {
+    position: fixed;
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: #ffffff;
+    color: var(--ofc-text);
+    font-size: 14px;
+    inset: 0;
+}
+
+.rp-viewer[open] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+}
+
+.rp-viewer h2,
+.rp-viewer p {
+    margin: 0;
+}
+
+.rp-viewer button,
+.rp-viewer select,
+.rp-viewer input {
+    margin: 0;
+}
+
+.rp-viewer label {
+    margin: 0;
+    font-weight: 400;
+}
+
+.rp-viewer button svg {
+    width: 20px;
+    height: 20px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 1.8;
+}
+
+.rp-top {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 20px 6px;
+}
+
+.rp-name {
+    min-width: 0;
+    flex: 1;
+}
+
+.rp-name h2 {
+    color: var(--ofc-ink);
+    font-size: 18px;
+    line-height: 1.3;
+}
+
+.rp-name small {
+    color: var(--ofc-muted);
+    font-size: 13px;
+}
+
+.rp-viewer .rp-icon {
+    display: grid;
+    width: 44px;
+    height: 44px;
+    flex: none;
+    padding: 0;
+    border: 1px solid var(--ofc-line);
+    border-radius: 12px;
+    background: #ffffff;
+    color: var(--ofc-ink);
+    place-items: center;
+}
+
+.rp-zoom {
+    display: flex;
+    gap: 6px;
+}
+
+.rp-viewer .rp-fit {
+    min-height: 44px;
+    padding: 0 14px;
+    border: 1px solid var(--ofc-line);
+    border-radius: 12px;
+    background: #ffffff;
+    color: var(--ofc-ink);
+    font-weight: 600;
+}
+
+.rp-viewer .rp-icon:hover,
+.rp-viewer .rp-fit:hover {
+    background: #eff4fb;
+}
+
+.rp-parts {
+    display: flex;
+    gap: 4px;
+    padding: 0 20px;
+    border-bottom: 1px solid var(--ofc-line);
+    overflow-x: auto;
+    scrollbar-width: thin;
+}
+
+.rp-viewer .rp-parts button {
+    min-height: 46px;
+    flex: none;
+    padding: 0 14px;
+    border: 0;
+    border-bottom: 3px solid transparent;
+    border-radius: 0;
+    background: none;
+    color: var(--ofc-muted);
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.rp-viewer .rp-parts button:hover {
+    color: var(--ofc-blue);
+}
+
+.rp-viewer .rp-parts button[aria-pressed="true"] {
+    border-color: var(--ofc-blue);
+    color: var(--ofc-blue);
+}
+
+.rp-viewer .rp-parts button:focus-visible,
+.rp-pages:focus-visible {
+    outline-offset: -4px;
+}
+
+.rp-view {
+    display: grid;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr) 340px;
+}
+
+.rp-pages {
+    padding: 24px;
+    background: #dfe4ec;
+    overflow: auto;
+}
+
+.rp-sheets {
+    display: grid;
+    width: max-content;
+    min-width: 100%;
+    gap: 24px;
+    justify-items: center;
+}
+
+/* A long list has a hundred pages: the ones off the screen are not drawn yet. */
+.rp-sheet {
+    margin: 0;
+    background: #ffffff;
+    box-shadow: 0 2px 10px rgba(20, 32, 51, 0.18);
+    content-visibility: auto;
+}
+
+.rp-sheet svg {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.rp-book {
+    max-width: 1040px;
+    margin: 0 auto;
+    border-radius: 12px;
+    background: #ffffff;
+    box-shadow: 0 2px 10px rgba(20, 32, 51, 0.18);
+    overflow: hidden;
+}
+
+.rp-book .rp-grid {
+    border: 0;
+    border-radius: 0;
+}
+
+.rp-book-tabs {
+    display: flex;
+    gap: 2px;
+    padding: 0 10px;
+    border-top: 1px solid var(--ofc-line);
+    background: var(--ofc-bg);
+    overflow-x: auto;
+}
+
+.rp-viewer .rp-book-tabs button {
+    min-height: 44px;
+    flex: none;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    color: var(--ofc-muted);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.rp-viewer .rp-book-tabs button[aria-pressed="true"] {
+    background: #ffffff;
+    box-shadow: inset 0 -3px #0f8a5f;
+    color: #0f6b46;
+}
+
+.rp-side {
+    display: flex;
+    min-height: 0;
+    flex-direction: column;
+    border-left: 1px solid var(--ofc-line);
+}
+
+.rp-options {
+    display: grid;
+    flex: 1;
+    align-content: start;
+    gap: 14px;
+    padding: 14px 20px;
+    overflow: auto;
+}
+
+.rp-options fieldset {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.rp-options legend,
+.rp-field > span {
+    display: block;
+    margin-bottom: 6px;
+    padding: 0;
+    color: var(--ofc-ink);
+    font-weight: 600;
+}
+
+.rp-viewer .rp-field {
+    display: block;
+}
+
+.rp-viewer .rp-field select {
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 12px;
+    border: 1px solid #c4ccd8;
+    border-radius: 12px;
+    background: #ffffff;
+    color: var(--ofc-ink);
+}
+
+.rp-viewer .rp-tick {
+    display: flex;
+    min-height: 44px;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+}
+
+.rp-viewer .rp-tick input,
+.rp-viewer .rp-kind input {
+    width: 20px;
+    height: 20px;
+    flex: none;
+    accent-color: var(--ofc-blue);
+}
+
+.rp-tick small,
+.rp-kind small {
+    display: block;
+    color: var(--ofc-muted);
+    font-size: 13px;
+    line-height: 1.35;
+}
+
+.rp-kinds {
+    display: grid;
+    gap: 8px;
+}
+
+.rp-viewer .rp-kind {
+    display: grid;
+    align-items: center;
+    padding: 7px 14px;
+    border: 1px solid #c4ccd8;
+    border-radius: 12px;
+    cursor: pointer;
+    gap: 0 12px;
+    grid-template-columns: 20px 1fr;
+}
+
+.rp-viewer .rp-kind:hover {
+    border-color: var(--ofc-blue);
+}
+
+.rp-viewer .rp-kind:has(:checked) {
+    border-color: var(--ofc-blue);
+    background: #eff4fb;
+    box-shadow: inset 0 0 0 1px var(--ofc-blue);
+}
+
+.rp-foot {
+    display: grid;
+    gap: 8px 10px;
+    grid-template-columns: 1fr auto;
+    padding: 14px 20px 16px;
+    border-top: 1px solid var(--ofc-line);
+}
+
+.office-page .rp-foot .rp-more {
+    display: none;
+}
+
+.rp-file {
+    color: var(--ofc-muted);
+    font-size: 13px;
+    grid-column: 1 / -1;
+    overflow-wrap: anywhere;
+}
+
+/* ---------- Smaller screens ---------- */
+
+@media (max-width: 1100px) {
+    .rp-kpis {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 860px) {
+    .rp-columns {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    /* The two columns become one, in the order of the numbers: days, offices, reasons, hours. */
+    .rp-column {
+        display: contents;
+    }
+
+    .rp-card.is-second {
+        order: 1;
+    }
+
+    .rp-card.is-third {
+        order: 2;
+    }
+
+    .rp-card.is-fourth {
+        order: 3;
+    }
+
+    .rp-map-foot {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .rp-top {
+        padding: 8px 12px 4px;
+    }
+
+    .rp-parts {
+        padding: 0 8px;
+    }
+
+    .rp-view {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr) auto;
+    }
+
+    .rp-pages {
+        padding: 12px;
+    }
+
+    .rp-sheets {
+        gap: 12px;
+    }
+
+    .adm-page:has(.rp-viewer[open]) #admToast {
+        right: 12px;
+        bottom: calc(84px + env(safe-area-inset-bottom));
+        left: 12px;
+    }
+
+    .rp-side {
+        z-index: 1;
+        border-left: 0;
+        box-shadow: 0 -4px 16px rgba(20, 32, 51, 0.14);
+    }
+
+    .rp-options {
+        display: none;
+        max-height: 52dvh;
+        padding: 16px;
+    }
+
+    .rp-side.is-open .rp-options {
+        display: grid;
+    }
+
+    .rp-foot {
+        grid-template-columns: auto 1fr;
+        padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+    }
+
+    .office-page .rp-foot .rp-more {
+        display: inline-flex;
+    }
+
+    .office-page .rp-foot .rp-print,
+    .rp-file {
+        display: none;
+    }
+}
+
+@media (max-width: 560px) {
+    .rp-head-act {
+        width: 100%;
+    }
+
+    .office-page .rp-pick {
+        min-width: 0;
+        flex: 1;
+    }
+
+    .office-page .rp-pick select {
+        width: 100%;
+    }
+
+    .rp-periods {
+        flex-wrap: nowrap;
+        margin-inline: -16px;
+        padding: 0 16px 4px;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    .rp-kpis {
+        gap: 10px;
+    }
+
+    .rp-kpi {
+        padding: 12px 14px;
+    }
+
+    .rp-card {
+        padding: 10px 14px 16px;
+    }
+
+    .rp-card-head.has-more {
+        flex-wrap: wrap;
+        gap: 0 8px;
+    }
+
+    .rp-card-head.has-more h2 {
+        flex: 1 0 auto;
+    }
+
+    .office-page .rp-card-head .ofc-btn.is-quiet {
+        order: 3;
+        flex-basis: 100%;
+        justify-content: flex-start;
+        padding-left: 0;
+    }
+
+    /* The answer time goes under the office's name. */
+    .rp-bars.has-notes li:not(.ofc-note) {
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .rp-bars.has-notes b + b {
+        grid-column: 2;
+    }
+
+    .rp-bars.has-notes small {
+        grid-column: 1 / -1;
+        grid-row: 2;
+    }
+
+    .rp-fit {
+        display: none;
+    }
+}
+
+/* ---------- On paper: the same pages, each in its own direction ---------- */
+
+@page report-tall {
+    margin: 0;
+    size: 210mm 297mm;
+}
+
+@page report-wide {
+    margin: 0;
+    size: 297mm 210mm;
+}
+
+@media print {
+    .rp-paper {
+        width: 210mm;
+        height: 296.9mm;
+        break-after: page;
+        overflow: hidden;
+        page: report-tall;
+        print-color-adjust: exact;
+        -webkit-print-color-adjust: exact;
+    }
+
+    .rp-paper.is-wide {
+        width: 297mm;
+        height: 209.9mm;
+        page: report-wide;
+    }
+
+    .rp-paper:last-child {
+        break-after: auto;
+    }
+
+    .rp-paper svg {
+        display: block;
+        width: 100%;
+        height: 100%;
+    }
+}

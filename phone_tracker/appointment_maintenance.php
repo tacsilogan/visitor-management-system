@@ -2,6 +2,7 @@
 
 require_once __DIR__ . "/visit_service.php";
 require_once __DIR__ . "/presence_service.php";
+require_once __DIR__ . "/walk_in_service.php";
 
 /**
  * Applies time-based appointment and multi-stop visit outcomes. This is safe to call
@@ -10,21 +11,54 @@ require_once __DIR__ . "/presence_service.php";
  */
 function refresh_appointment_time_states(mysqli $conn): void
 {
+    walk_in_refresh_times($conn);
     refresh_appointment_stop_time_states($conn);
     refresh_visit_states($conn);
+    refresh_paused_visits($conn);
     refresh_presence_exits($conn);
     refresh_checked_in_end_of_day($conn);
 }
 
+/**
+ * Out for now, with nothing left to come back for (the later office said no, or its time passed):
+ * the visit ended when they went out (ONE_VISIT.md).
+ */
+function refresh_paused_visits(mysqli $conn): void
+{
+    if (!one_visit_ready($conn)) {
+        return;
+    }
+    $result = $conn->query(
+        "SELECT v.id, MIN(a.id) AS appointment_id
+         FROM visits v
+         JOIN appointments a ON a.visit_id = v.id
+         WHERE v.status = 'checked_in' AND v.paused_at IS NOT NULL
+         GROUP BY v.id
+         HAVING SUM(a.status IN ('pending_approval', 'approved', 'reschedule_proposed')
+                    OR (a.status = 'checked_in' AND a.visit_type <> 'walk_in' AND a.arrived_at IS NULL)) = 0
+         LIMIT 50"
+    );
+    while ($result && ($row = $result->fetch_assoc())) {
+        try {
+            gate_checkout($conn, (int) $row["appointment_id"], null, "scan");
+        } catch (Throwable $error) {
+            error_log("Visit {$row["id"]} is out for now with no office left: " . $error->getMessage());
+        }
+    }
+}
+
+/** How long after its scheduled end a booked office of a visit stays open: people come late, and meetings run over. */
+const VISIT_STOP_GRACE_MINUTES = 30;
+
 function refresh_appointment_stop_time_states(mysqli $conn): void
 {
-    $visitColumns = visit_appointment_columns($conn);
+    $visitColumns = visit_appointment_columns($conn) . visit_extra_columns($conn);
     // Checked-in single appointments are skipped: see the comment in the loop below.
     $skipOnCampus = visit_schema_ready($conn)
         ? "AND NOT (status = 'checked_in' AND visit_id IS NULL)"
         : "AND status <> 'checked_in'";
     $result = $conn->query(
-        "SELECT id, visitor_user_id, status, scheduled_end_at{$visitColumns}
+        "SELECT id, visitor_user_id, status, visit_type, scheduled_end_at{$visitColumns}
          FROM appointments
          WHERE scheduled_end_at < NOW()
            AND status IN ('pending_approval', 'approved', 'checked_in')
@@ -48,6 +82,13 @@ function refresh_appointment_stop_time_states(mysqli $conn): void
         if ($fromStatus === "checked_in" && !$isVisitStop) {
             continue;
         }
+        if ($fromStatus === "checked_in" && $appointment["visit_type"] !== "walk_in"
+            && strtotime((string) $appointment["scheduled_end_at"]) > time() - VISIT_STOP_GRACE_MINUTES * 60) {
+            continue;
+        }
+        // Out for now, and not back in time for it.
+        $missed = $fromStatus === "checked_in" && empty($appointment["arrived_at"])
+            && (visit_load($conn, (int) $appointment["visit_id"])["paused_at"] ?? null) !== null;
         $toStatus = "";
         $note = "";
         $extraSet = "";
@@ -60,12 +101,19 @@ function refresh_appointment_stop_time_states(mysqli $conn): void
             $toStatus = "window_closed";
             $note = "Approved appointment window ended before check-in";
             $extraSet = ", window_closed_at = NOW()";
+        } elseif ($missed) {
+            $toStatus = "window_closed";
+            $note = "The visitor went out and wasn't back before this time ended";
+            $extraSet = ", window_closed_at = NOW()";
         } elseif ($fromStatus === "checked_in") {
             $toStatus = "completed";
             $note = $isVisitStop
                 ? "Office stop automatically completed at its scheduled end"
                 : "Visit automatically completed at its scheduled end";
-            $extraSet = ", completed_at = scheduled_end_at, completed_by_user_id = NULL";
+            $extraSet = ", completed_at = GREATEST(scheduled_end_at, COALESCE(arrived_at, scheduled_end_at)), completed_by_user_id = NULL";
+            if (!arrival_schema_ready($conn)) {
+                $extraSet = ", completed_at = scheduled_end_at, completed_by_user_id = NULL";
+            }
         }
 
         if ($toStatus === "") {
@@ -85,6 +133,19 @@ function refresh_appointment_stop_time_states(mysqli $conn): void
         $update->close();
         if ($changed < 1) {
             continue;
+        }
+
+        if ($isVisitStop && $fromStatus === "checked_in" && one_visit_ready($conn)) {
+            // The next office's turn: it keeps a time now.
+            try {
+                visit_change($conn, $appointmentId, [], function (array $visit) use ($conn): void {
+                    visit_move_on($conn, (int) $visit["id"], new DateTimeImmutable("now"));
+                }, true);
+            } catch (DomainException) {
+                // The visit itself is over.
+            } catch (Throwable $error) {
+                error_log("Next office of visit " . $appointment["visit_id"] . ": " . $error->getMessage());
+            }
         }
 
         // A multi-stop visit keeps tracking after the stop that owns its session ends;

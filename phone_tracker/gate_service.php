@@ -13,6 +13,10 @@
 require_once __DIR__ . "/appointment_offices.php";
 require_once __DIR__ . "/office_availability_service.php";
 require_once __DIR__ . "/visit_people_service.php";
+require_once __DIR__ . "/walk_in_service.php";
+require_once __DIR__ . "/campus_map_service.php";
+require_once __DIR__ . "/presence_service.php";
+require_once __DIR__ . "/gate_pass_service.php";
 
 /** The IDs a guard can record. Only the type is kept, never the ID number. */
 const GATE_ID_TYPES = [
@@ -21,6 +25,7 @@ const GATE_ID_TYPES = [
     "Passport",
     "School ID",
     "Company ID",
+    "Senior Citizen ID",
     "Other government ID",
 ];
 
@@ -36,12 +41,13 @@ const GATE_PURPOSES = [
 
 /**
  * What the guard reads to the visitor, and anyone with them, before registering them. Change the
- * version with the text. Version 2 covers the people with the visitor (GROUP_VISITS.md).
+ * version with the text. Version 2 covers the people with the visitor (GROUP_VISITS.md); version 3,
+ * that every office sees who is inside (ONE_VISIT.md).
  */
-const GATE_NOTICE_VERSION = "gate-notice-2";
+const GATE_NOTICE_VERSION = "gate-notice-3";
 const GATE_NOTICE_TEXT = "We'll record your name and the names of anyone with you, the type of ID each adult showed, "
-    . "your contact number if you give one, the office you visit, and your time in and out. It's kept for one year, "
-    . "and no one's location is tracked.";
+    . "your contact number if you give one, the offices you visit, and your time in and out. While you're inside, "
+    . "every office can see your name. It's kept for one year, and no one's location is tracked.";
 
 /** A gate visit has no booked slot. As with an app walk-in after check-in, "Overstay" starts after this. */
 const GATE_VISIT_HOURS = 4;
@@ -62,48 +68,60 @@ function gate_schema_ready(mysqli $conn): bool
 
 /**
  * Every office a visitor can be registered for (active, with Office Personnel), whether a gate
- * registration is allowed at [$now], and one sentence for the guard.
+ * registration is allowed at [$now], and the time they would get, seen from the guard's [$gateSite].
  *
- * @return list<array{code:string, name:string, can_register:bool, message:string}>
+ * @return list<array> gate_office_state() rows
  */
-function gate_office_states(mysqli $conn, ?DateTimeImmutable $now = null): array
+function gate_office_states(mysqli $conn, ?DateTimeImmutable $now = null, string $gateSite = ""): array
 {
     $now = $now ?: new DateTimeImmutable("now");
+    $campus = presence_campus($conn);
     $offices = [];
     foreach (appointment_office_bookable_map() as $code => $name) {
-        $offices[] = gate_office_state($conn, (string) $code, (string) $name, $now);
+        $offices[] = gate_office_state($conn, (string) $code, (string) $name, $now, $gateSite, $campus);
     }
     return $offices;
 }
 
 /**
- * The same rule as an app walk-in (office_walk_in_block_reason): the office must be open, or open
- * again within OFFICE_WALK_IN_LEAD_MINUTES, and taking visitors.
+ * What the guard can offer for an office now: the same rules and the same next free time as an app
+ * walk-in (walk_in_offer()).
  *
- * @return array{code:string, name:string, can_register:bool, message:string}
+ * line is short, for the list: "Free now", "Full until 10:30 AM", "Opens 1:00 PM", "Closed today".
+ * can_register is false only when the office isn't taking anyone for the next hour.
+ *
+ * @return array{code:string, name:string, can_register:bool, message:string, kind:string, line:string,
+ *     time_start_at:?string, kept_until:?string, site:string}
  */
-function gate_office_state(mysqli $conn, string $code, string $name, DateTimeImmutable $now): array
+function gate_office_state(mysqli $conn, string $code, string $name, DateTimeImmutable $now, string $gateSite = "", ?array $campus = null): array
 {
-    $state = office_open_state($conn, $code, $now);
-    $until = $state["until"] !== null ? new DateTimeImmutable((string) $state["until"]) : null;
-    if (office_walk_in_block_reason_for($state, $name, $now) === null) {
-        if ($state["state"] === "open") {
-            $message = office_state_message($state, $name, $now);
-            if (!empty($state["next"]) && $state["next"] !== "Closing") {
-                $message .= " Next: " . $state["next"] . ".";
-            }
-        } else {
-            // Opens again within the lead time: the visitor can wait at the office.
-            $message = "{$name} opens again at " . $until->format("g:i A") . ". The visitor can wait there.";
-        }
-        return ["code" => $code, "name" => $name, "can_register" => true, "message" => $message];
+    $offer = walk_in_offer($conn, $code, $name, null, $now);
+    $site = $campus !== null ? campus_office_site($campus, $code) : "";
+    $far = campus_sites_apart($gateSite, $site);
+    $keptUntil = $offer["start"] !== null ? walk_in_kept_until($offer["start"], $now, $far) : null;
+    if ($offer["blocked"] !== null) {
+        $message = $offer["blocked"];
+    } elseif ($offer["start"] === null) {
+        $message = "{$offer["why"]} They can still go, and may wait.";
+    } else {
+        $clock = date("g:i A", (int) strtotime($offer["start"]));
+        $until = date("g:i A", (int) strtotime((string) $keptUntil));
+        $message = $offer["kind"] === "free" ? "Free now. Kept until {$until}." : ltrim("{$offer["why"]} They get {$clock}, kept until {$until}.");
     }
-    $message = office_state_message($state, $name, $now);
-    if (in_array($state["state"], ["break", "closed"], true) && $until !== null) {
-        $from = $until->modify("-" . OFFICE_WALK_IN_LEAD_MINUTES . " minutes")->format("Y-m-d H:i:s");
-        $message .= " You can register visitors for it " . office_when($from, $now) . ".";
+    if ($far && $offer["blocked"] === null) {
+        $message .= " This office is at the {$site}.";
     }
-    return ["code" => $code, "name" => $name, "can_register" => false, "message" => $message];
+    return [
+        "code" => $code,
+        "name" => $name,
+        "can_register" => $offer["blocked"] === null,
+        "message" => $message,
+        "kind" => $offer["kind"],
+        "line" => $offer["line"],
+        "time_start_at" => $offer["start"],
+        "kept_until" => $keptUntil,
+        "site" => $site,
+    ];
 }
 
 /** Collapses spaces and trims. */
@@ -118,13 +136,15 @@ function gate_clean_text(mixed $value): string
  * [$input]: full_name, id_type, contact_number (optional), office_code, purpose, concern
  * (optional), people (optional: the people with them, [{full_name, is_adult, id_type}], the ID
  * only for adults) and consent (true once the guard has read GATE_NOTICE_TEXT to the visitor).
+ * They get the office's next free time like any walk-in; [$gate] is the gate the guard stands at.
  *
  * @return array{appointment_id:int, registration_code:string, visitor_full_name:string,
- *     office_code:string, office_label:string, checked_in_at:string, people_count:int}
+ *     office_code:string, office_label:string, checked_in_at:string, people_count:int,
+ *     time:?array{start:string, end:string, kept_until:string}}
  * @throws InvalidArgumentException with a JSON object of field => message
  * @throws DomainException when the office can't take visitors now
  */
-function gate_register_visitor(mysqli $conn, int $guardUserId, array $input, ?DateTimeImmutable $now = null): array
+function gate_register_visitor(mysqli $conn, int $guardUserId, array $input, ?DateTimeImmutable $now = null, ?array $gate = null): array
 {
     if (!gate_schema_ready($conn)) {
         throw new DomainException("Database update required: import phone_tracker/gate_registration_migration.sql.");
@@ -199,8 +219,12 @@ function gate_register_visitor(mysqli $conn, int $guardUserId, array $input, ?Da
     // Never shown or printed: the visitor has no pass. It only keeps the column's uniqueness.
     $token = bin2hex(random_bytes(32));
 
+    $gateSite = trim((string) ($gate["site"] ?? ""));
+    $far = campus_sites_apart($gateSite, campus_office_site(presence_campus($conn), $officeCode));
+
     $conn->begin_transaction();
     try {
+        office_times_lock($conn, [$officeCode]);
         $stmt = $conn->prepare(
             "INSERT INTO appointments
              (public_token, office_code, visitor_full_name, visitor_email, contact_number, device_name,
@@ -233,6 +257,9 @@ function gate_register_visitor(mysqli $conn, int $guardUserId, array $input, ?Da
         $history->close();
 
         visit_people_insert($conn, ["appointment_id" => $appointmentId, "visit_id" => null], $people, $guardUserId);
+        $time = walk_in_keep_time($conn, $appointmentId, $now, $far);
+        // Which gate they came in by, so the other site's gate knows they are coming.
+        gate_pass_record($conn, $appointmentId, null, "check_in", $gate, $guardUserId);
 
         // The office hears about it the same way as an app walk-in.
         $notice = $conn->prepare(
@@ -241,7 +268,9 @@ function gate_register_visitor(mysqli $conn, int $guardUserId, array $input, ?Da
              FROM app_users WHERE role = 'offices' AND office_code = ? AND is_active = 1"
         );
         $noticeText = "{$name} was registered at the gate by Security" . ($people ? ", with " . visit_people_names_text($people) . "," : "")
-            . " and is on the way. This visit is not tracked.";
+            . " and is on the way"
+            . ($time ? ". Their time is " . date("g:i A", (int) strtotime($time["start"])) . ", kept until " . date("g:i A", (int) strtotime($time["kept_until"])) : ", with no set time")
+            . ". This visit is not tracked.";
         $notice->bind_param("iss", $appointmentId, $noticeText, $officeCode);
         $notice->execute();
         $notice->close();
@@ -292,6 +321,7 @@ function gate_register_visitor(mysqli $conn, int $guardUserId, array $input, ?Da
         "office_label" => $officeLabel,
         "checked_in_at" => $nowSql,
         "people_count" => count($people),
+        "time" => $time,
     ];
 }
 

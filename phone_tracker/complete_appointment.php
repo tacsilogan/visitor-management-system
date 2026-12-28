@@ -3,6 +3,7 @@ header("Content-Type: application/json; charset=utf-8");
 require_once __DIR__ . "/session_bootstrap.php";
 require_once __DIR__ . "/db.php";
 require_once __DIR__ . "/presence_service.php";
+require_once __DIR__ . "/one_visit_service.php";
 
 // Security's "End visit" button. The usual way out is the second scan of the visitor
 // pass (scan_checkout.php); this covers a visitor who lost their phone or pass.
@@ -30,7 +31,11 @@ if ($appointmentId <= 0) {
 
 // Ending any stop of a multi-stop visit is a gate checkout for the whole visit.
 try {
+    $entry = visit_inside($conn, $appointmentId);
     $ended = gate_checkout($conn, $appointmentId, $securityUserId, "guard");
+    if ($ended && $entry) {
+        gate_pass_record($conn, $entry["id"], $entry["visit_id"], "check_out", gate_pass_gate($conn, $input["gate"] ?? null), $securityUserId);
+    }
 } catch (Throwable $error) {
     error_log("End visit failed for appointment {$appointmentId}: " . $error->getMessage());
     $conn->close();

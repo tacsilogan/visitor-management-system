@@ -77,6 +77,9 @@ internal enum class MeetingEnd {
     VISITOR,
     /** Its booked time ran out, and the visitor said the meeting was over. */
     BOOKED_TIME,
+
+    /** The visitor went on to the next office or site, which ended it by itself (ONE_VISIT.md). */
+    MOVED,
 }
 
 /** What the Next stop screen shows. Distances come from the walkway planner, like the map's. */
@@ -87,6 +90,8 @@ internal data class NextStopInfo(
     /** "10:42 AM": when the office marked it done, or when its booked time ended; null when unknown. */
     val doneAt: String?,
     val next: OfficeDirections,
+    /** Its time in one line, like "10:30 AM, kept until 10:45 AM"; null when it has none. */
+    val time: String? = null,
     /** "Stop 2 of 3". */
     val stopLabel: String,
     /** Both offices are in one building: no walk outside. */
@@ -118,7 +123,7 @@ internal data class TripSketchModel(
 
 /** The sentence the screen says aloud when it opens, and again with Hear it again. */
 internal fun NextStopInfo.spokenLine(distance: (Double) -> String): String = buildList {
-    add(if (ended == MeetingEnd.OFFICE) "Meeting done. Next stop" else "Your next stop")
+    add(if (ended == MeetingEnd.OFFICE || ended == MeetingEnd.MOVED) "Meeting done. Next stop" else "Your next stop")
     add(": ${next.office}")
     val where = next.where
     if (where.isNotBlank()) add(", ${where.trimEnd('.')}")
@@ -164,7 +169,7 @@ internal fun NextStopScreen(
                 }
                 Column {
                     Text(
-                        if (info.ended == MeetingEnd.OFFICE) "MEETING DONE" else "MEETING OVER",
+                        if (info.ended == MeetingEnd.OFFICE || info.ended == MeetingEnd.MOVED) "MEETING DONE" else "MEETING OVER",
                         color = IsatuGreen,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
@@ -176,6 +181,7 @@ internal fun NextStopScreen(
                             MeetingEnd.VISITOR -> "They'll be reminded to mark it done."
                             MeetingEnd.BOOKED_TIME ->
                                 if (info.doneAt != null) "Its booked time ended at ${info.doneAt}." else "Its booked time ended."
+                            MeetingEnd.MOVED -> if (info.doneAt != null) "Done at ${info.doneAt}." else "Done."
                             MeetingEnd.OFFICE ->
                                 if (info.doneAt != null) "The office marked it done at ${info.doneAt}." else "The office marked it done."
                         },
@@ -198,6 +204,7 @@ internal fun NextStopScreen(
                             modifier = Modifier.background(YellowSurface, RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 3.dp),
                         )
                         Text(info.stopLabel, style = MaterialTheme.typography.bodySmall, color = MutedInk)
+                        info.time?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = IsatuBlueDark, fontWeight = FontWeight.SemiBold) }
                     }
                     Column {
                         Text(next.office, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, color = Ink)

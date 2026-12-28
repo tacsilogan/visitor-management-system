@@ -55,6 +55,9 @@ const SETUP_FILES = [
     "group_visits_migration.sql" => null,
     "step_photo_originals_migration.sql" => null,
     "gate_types_migration.sql" => null,
+    "office_people_migration.sql" => null,
+    "walk_in_times_migration.sql" => null,
+    "one_visit_migration.sql" => null,
 ];
 const SETUP_CAMPUS_SEED = "campus_map_isatu_seed.sql";
 const SETUP_PUBLISHED_PASSWORD = "password";

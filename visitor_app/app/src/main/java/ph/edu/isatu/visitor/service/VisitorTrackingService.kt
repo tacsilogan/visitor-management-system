@@ -407,6 +407,11 @@ class VisitorTrackingService : Service() {
             ContextCompat.startForegroundService(context, intent)
         }
 
+        /** Out for now (ONE_VISIT.md): sharing stops on this phone, and the consent stays for the way back. */
+        fun pause(context: Context) {
+            context.stopService(Intent(context, VisitorTrackingService::class.java))
+        }
+
         fun stop(context: Context, appointmentId: Long) {
             context.startService(
                 Intent(context, VisitorTrackingService::class.java)

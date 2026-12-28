@@ -97,7 +97,8 @@ import ph.edu.isatu.visitor.BuildConfig
 import ph.edu.isatu.visitor.data.AppointmentDto
 import ph.edu.isatu.visitor.data.AppReleaseData
 import ph.edu.isatu.visitor.data.NotificationDto
-import ph.edu.isatu.visitor.data.PersonRequest
+import ph.edu.isatu.visitor.data.RunningOfficeDto
+import ph.edu.isatu.visitor.data.RunningVisitDto
 import ph.edu.isatu.visitor.data.UserDto
 import ph.edu.isatu.visitor.data.VisitSummaryDto
 
@@ -109,16 +110,33 @@ private val tabs = listOf(
     MainTab("Book", Icons.Rounded.Add),
 )
 
+private const val BOOK_TAB = 2
+
 private enum class HeaderScreen { Notifications, Profile }
+
+/** The signed-in app, with "Add an office" over it, so a map underneath keeps its place. */
+@Composable
+fun MainShell(state: VisitorUiState, viewModel: AppViewModel) {
+    val adding = state.adding
+    Box(Modifier.fillMaxSize()) {
+        Box(if (adding != null) Modifier.clearAndSetSemantics {} else Modifier) { SignedInScreens(state, viewModel) }
+        if (adding != null) {
+            AddOfficeScreen(adding, state.runningVisit, viewModel.addOffice, onShowWay = {
+                viewModel.addOffice.close()
+                viewModel.openRunningVisit()
+            })
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainShell(state: VisitorUiState, viewModel: AppViewModel) {
+private fun SignedInScreens(state: VisitorUiState, viewModel: AppViewModel) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var headerScreen by remember { mutableStateOf<HeaderScreen?>(null) }
     var noticeOpen by remember { mutableStateOf(false) }
-    // Book › Add a person: the sheet over the whole screen hands the person to the form's list.
-    var addPerson by remember { mutableStateOf<((PersonRequest) -> Unit)?>(null) }
+    // Home › Your visit today › Remove.
+    var removing by remember { mutableStateOf<RunningOfficeDto?>(null) }
     // Office decisions and suggested times arrive as notifications. Check whenever the
     // app returns to the foreground and every 30 seconds while it stays open.
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -130,19 +148,20 @@ fun MainShell(state: VisitorUiState, viewModel: AppViewModel) {
             }
         }
     }
-    // "None of these work" hands the request's details to the booking form.
-    LaunchedEffect(state.bookingPrefill) {
-        if (state.bookingPrefill != null) {
-            selectedTab = 2
-            headerScreen = null
-        }
-    }
+    val openAddOffice = if (state.runningVisit?.canAdd == true) viewModel.addOffice::open else null
     state.selectedAppointment?.let { appointment ->
-        AppointmentDetailScreen(appointment, state.tracking, state.busy, viewModel, state.campusMap, state.error ?: state.message, state.savingPeople, state.peopleError)
+        AppointmentDetailScreen(appointment, state.tracking, state.busy, viewModel, state.campusMap, state.error ?: state.message, state.savingPeople, state.peopleError, state.justBooked, openAddOffice)
         return
     }
     state.selectedVisit?.let { visit ->
-        VisitDetailScreen(visit, state.tracking, state.busy, viewModel, state.campusMap, state.error ?: state.message, state.savingPeople, state.peopleError)
+        VisitDetailScreen(visit, state.tracking, state.busy, viewModel, state.campusMap, state.error ?: state.message, state.savingPeople, state.peopleError, state.justBooked, openAddOffice)
+        return
+    }
+    if (state.booking.open) {
+        BookingScreen(state, viewModel.booking, onAddToVisit = {
+            viewModel.booking.close()
+            viewModel.addOffice.open()
+        })
         return
     }
     if (noticeOpen) {
@@ -153,8 +172,8 @@ fun MainShell(state: VisitorUiState, viewModel: AppViewModel) {
     val deletion = state.accountDeletion
     Box(Modifier.fillMaxSize()) {
         Scaffold(
-            // While Delete my account or Add a person is over the screen, TalkBack reads only that.
-            modifier = if (deletion != null || addPerson != null) Modifier.clearAndSetSemantics {} else Modifier,
+            // While a sheet is over the screen, TalkBack reads only that.
+            modifier = if (deletion != null || removing != null) Modifier.clearAndSetSemantics {} else Modifier,
             containerColor = AppBackground,
             topBar = {
                 MainTopBar(
@@ -171,8 +190,13 @@ fun MainShell(state: VisitorUiState, viewModel: AppViewModel) {
             },
             bottomBar = {
                 MainBottomBar(selected = if (headerScreen == null) selectedTab else null) { index ->
-                    selectedTab = index
-                    headerScreen = null
+                    // Book opens its steps over the whole screen; closing them comes back here.
+                    if (index == BOOK_TAB) {
+                        viewModel.booking.open()
+                    } else {
+                        selectedTab = index
+                        headerScreen = null
+                    }
                 }
             },
         ) { innerPadding ->
@@ -195,22 +219,28 @@ fun MainShell(state: VisitorUiState, viewModel: AppViewModel) {
                             appointments = state.appointments,
                             onOpenAppointment = viewModel::openAppointment,
                             onOpenVisit = viewModel::openVisit,
-                            onBook = { selectedTab = 2 },
+                            onBook = viewModel.booking::open,
                             appUpdate = state.appUpdate,
+                            running = state.runningVisit,
+                            onOpenRunning = viewModel::openRunningVisit,
+                            onAddOffice = viewModel.addOffice::open,
+                            onRemoveOffice = { removing = it },
+                            unfinished = unfinishedBooking(state),
+                            onStartOver = viewModel.booking::clear,
                         )
-                        1 -> AppointmentsScreen(state.appointments, viewModel::openAppointment, viewModel::openVisit, viewModel::refreshAll)
-                        else -> BookingScreen(state, viewModel, onAddPerson = { addPerson = it })
+                        else -> AppointmentsScreen(state.appointments, viewModel::openAppointment, viewModel::openVisit, viewModel::refreshAll)
                     }
                 }
             }
         }
-        addPerson?.let { add ->
-            AddPersonSheet(
-                onAdd = { person ->
-                    add(person)
-                    addPerson = null
+        removing?.let { office ->
+            RemoveOfficeSheet(
+                office,
+                onRemove = {
+                    viewModel.addOffice.remove(office.appointmentId)
+                    removing = null
                 },
-                onDismiss = { addPerson = null },
+                onDismiss = { removing = null },
             )
         }
         when {
@@ -296,6 +326,14 @@ internal fun HomeScreen(
     onOpenVisit: (Long) -> Unit,
     onBook: () -> Unit,
     appUpdate: AppReleaseData? = null,
+    /** The visit on campus now (ONE_VISIT.md), and what can be done with it. */
+    running: RunningVisitDto? = null,
+    onOpenRunning: () -> Unit = {},
+    onAddOffice: () -> Unit = {},
+    onRemoveOffice: (RunningOfficeDto) -> Unit = {},
+    /** A booking left halfway, like "CCI IT Office, Technical Support". */
+    unfinished: String? = null,
+    onStartOver: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var notificationsAllowed by remember {
@@ -309,7 +347,7 @@ internal fun HomeScreen(
     ) { granted -> notificationsAllowed = granted }
     var showSteps by remember { mutableStateOf(false) }
 
-    val upcoming = groupVisits(appointments).filter { it.isActive }.minByOrNull { it.startsAt }
+    val upcoming = groupVisits(appointments).filter { it.isActive && !it.isIn(running) }.minByOrNull { it.startsAt }
     val firstName = user?.fullName?.trim()?.substringBefore(' ')?.ifBlank { "Visitor" } ?: "Visitor"
 
     LazyColumn(
@@ -323,13 +361,21 @@ internal fun HomeScreen(
             Column {
                 NavyBand(bottomSpace = 62.dp) { Greeting(firstName) }
                 Box(Modifier.padding(horizontal = 16.dp).liftedOver(46.dp)) {
-                    when (upcoming) {
-                        null -> NoVisitCard(onBook)
-                        is VisitListItem.Single -> NextVisitCard(homeCard(upcoming)) { onOpenAppointment(upcoming.appointment.id) }
-                        is VisitListItem.MultiStop -> NextVisitCard(homeCard(upcoming)) { onOpenVisit(upcoming.summary.id) }
+                    when {
+                        running != null -> RunningVisitCard(running, onOpenRunning, onAddOffice)
+                        upcoming is VisitListItem.Single -> NextVisitCard(homeCard(upcoming)) { onOpenAppointment(upcoming.appointment.id) }
+                        upcoming is VisitListItem.MultiStop -> NextVisitCard(homeCard(upcoming)) { onOpenVisit(upcoming.summary.id) }
+                        unfinished != null -> UnfinishedCard(unfinished, lifted = true, onContinue = onBook, onStartOver = onStartOver)
+                        else -> NoVisitCard(onBook)
                     }
                 }
             }
+        }
+        running?.let { visit ->
+            item { Box(Modifier.padding(horizontal = 16.dp)) { VisitTodayCard(visit.offices, onRemoveOffice) } }
+        }
+        if (unfinished != null && (running != null || upcoming != null)) {
+            item { Box(Modifier.padding(horizontal = 16.dp)) { UnfinishedCard(unfinished, lifted = false, onContinue = onBook, onStartOver = onStartOver) } }
         }
         // The Admin published a newer app on the website (GROUP_VISITS.md): Update opens its page.
         appUpdate?.let { release ->
@@ -462,7 +508,7 @@ private fun homeCardFor(item: VisitListItem): HomeCard = when (item) {
     }
     is VisitListItem.MultiStop -> {
         val stops = item.stops
-        val title = "${stops.size} office stops"
+        val title = "${stops.size} offices"
         val first = stops.firstOrNull()
         val time = when {
             first == null -> ""
@@ -472,7 +518,7 @@ private fun homeCardFor(item: VisitListItem): HomeCard = when (item) {
         when {
             stops.any { it.status == "reschedule_proposed" } -> HomeCard(
                 "New time suggested", Tone.Yellow, title, Icons.Rounded.Schedule, time,
-                "An office suggested another time for its stop.", "Respond",
+                "An office suggested another time.", "Respond",
             )
             item.summary.status == "checked_in" -> HomeCard(
                 "On campus", Tone.Blue, title, Icons.Rounded.LocationOn,
@@ -486,7 +532,7 @@ private fun homeCardFor(item: VisitListItem): HomeCard = when (item) {
             )
             else -> HomeCard(
                 "Waiting for approval", Tone.Grey, title, Icons.Rounded.Schedule, time,
-                "Each office reviews its own stop. You'll get a notification.",
+                "Each office answers on its own. You'll get a notification.",
             )
         }
     }
@@ -581,6 +627,33 @@ internal fun UpdateCard(release: AppReleaseData, onUpdate: () -> Unit) {
             ) {
                 Text("Update", fontWeight = FontWeight.SemiBold)
             }
+        }
+    }
+}
+
+/** What Home says about a booking left halfway, or null when nothing was started. */
+private fun unfinishedBooking(state: VisitorUiState): String? {
+    val first = state.booking.draft.offices.firstOrNull { it.officeCode.isNotBlank() } ?: return null
+    val office = state.offices.firstOrNull { it.code == first.officeCode }?.name ?: return null
+    return if (first.reason.isBlank()) office else "$office, ${first.reason}"
+}
+
+@Composable
+private fun UnfinishedCard(what: String, lifted: Boolean, onContinue: () -> Unit, onStartOver: () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (lifted) 6.dp else 0.dp),
+        border = if (lifted) null else BorderStroke(1.dp, BorderSoft),
+        shape = RoundedCornerShape(22.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.background(Tone.Yellow.background, RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 5.dp)) {
+                Text("Not sent yet", color = Tone.Yellow.content, style = MaterialTheme.typography.labelLarge)
+            }
+            Text("Finish your booking", style = MaterialTheme.typography.titleLarge, color = Ink)
+            Text("$what. Your answers are kept.", color = MutedInk, style = MaterialTheme.typography.bodyMedium)
+            PrimaryButton("Continue", onContinue, Modifier.fillMaxWidth().padding(top = 4.dp))
+            TextButton(onClick = onStartOver, modifier = Modifier.fillMaxWidth()) { Text("Start over", fontWeight = FontWeight.SemiBold) }
         }
     }
 }
@@ -681,7 +754,13 @@ private sealed interface VisitListItem {
     }
 }
 
-private val activeAppointmentStatuses = setOf("pending_approval", "approved", "reschedule_proposed", "checked_in")
+/** The visit on campus has its own card, so its bookings aren't "the next visit". */
+private fun VisitListItem.isIn(running: RunningVisitDto?): Boolean = running != null && when (this) {
+    is VisitListItem.Single -> appointment.id == running.appointmentId
+    is VisitListItem.MultiStop -> summary.id == running.visitId
+}
+
+internal val activeAppointmentStatuses = setOf("pending_approval", "approved", "reschedule_proposed", "checked_in")
 
 /** Keeps the server's order while folding each visit's stops into one entry. */
 private fun groupVisits(appointments: List<AppointmentDto>): List<VisitListItem> {
@@ -724,7 +803,7 @@ private fun MultiStopVisitCard(item: VisitListItem.MultiStop, onClick: () -> Uni
                 }
                 Spacer(Modifier.size(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("${item.stops.size} office stops", style = MaterialTheme.typography.titleMedium)
+                    Text("${item.stops.size} offices", style = MaterialTheme.typography.titleMedium)
                     Text(
                         "${if (item.stops.firstOrNull()?.visitType == "walk_in") "Walk-in visit" else "Multi-stop visit"} • " +
                             formatDateTime(item.startsAt),

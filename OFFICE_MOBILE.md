@@ -7,14 +7,14 @@ Rebuilt on 2026-11-18 so Office Personnel can work from a phone: `phone_tracker/
 
 ## One menu
 
-**Today · Requests · Visits · Hours · Menu.** Requests shows a red number for the requests waiting
-for an answer.
+**Today · Requests · Visits · Hours · People to visit** (in Menu on phones) **· Menu.** Requests shows a
+red number for the requests waiting for an answer.
 
 - Phones (up to 720 px wide): a bar at the bottom.
 - Tablets (721 to 940 px): a strip of icons with small names.
 - Laptops: the blue side menu.
 
-Each page has its own address (`offices.html`, `#requests`, `#visits`, `#hours`, `#menu`), and the
+Each page has its own address (`offices.html`, `#requests`, `#visits`, `#hours`, `#people`, `#menu`), and the
 old ones (`#dashboard`, `#availability`, `#history`) still open the right page. The phone's Back
 button goes to the page before, and closes an open sheet first.
 
@@ -27,10 +27,13 @@ button goes to the page before, and closes an open sheet first.
 - **Four numbers:** to answer, here now, on campus, later today.
 - **Needs your answer:** the two soonest requests, with **Approve**, **Other time** and
   **Decline** on the card.
-- **Today's visitors** in groups: **Here now** (their phone confirmed they reached the office),
-  **On campus** (checked in at the gate), **Later today** (approved), **Done** (checked out,
-  meeting done, or didn't come). A checked-in stop of a visit to several offices has
-  **Meeting done**.
+- **Today's visitors** in groups: **Here now** (their phone confirmed they reached the office, or the
+  office pressed **Receive**), **On the way** (checked in at the gate, with the time kept for them),
+  **Later today** (approved), **Done today** (checked out, meeting done, or didn't come). **Receive** says
+  a visitor is here; then **Send to another office** or **Meeting done** (`ONE_VISIT.md`).
+- **Inside campus now:** everyone inside, to find by name and receive even when they aren't on the
+  office's list.
+- **Who is in:** the office's people to visit, with **Set away** (`PEOPLE_AND_WALKINS.md`).
 
 ## Requests
 
@@ -43,6 +46,8 @@ button goes to the page before, and closes an open sheet first.
   activity. Decline, Other time and Approve stay at the bottom. Approve still asks first, because
   it issues the QR pass.
 - **Decline:** tap a quick reason or write one (at least 5 characters, as before).
+- **Who it is for:** the person the visitor asked for, with **Change** or **Assign**. With people listed,
+  the requests can be shown for one person.
 - **Other time:** tap up to 3 free times from the office's hours (`office_free_times.php`), or
   pick another day. Times that clash with the visitor's other visits, with the 10-minute gap
   between stops, are left out.

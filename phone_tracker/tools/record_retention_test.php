@@ -104,7 +104,7 @@ function zz_activity(mysqli $conn, ?int $actor, string $action, float $days, ?in
 }
 
 // It deletes everything a year old: only where nothing real is, so all it can delete is its own.
-$due = retention_run($conn, false);
+$due = retention_run($conn, false) + retention_run_short($conn, false);
 if (array_sum($due) > 0) {
     echo "Skipped: this database already has records over a year old (" . retention_summary($due) . "), "
         . "which the check would delete with its own. Run it on a copy.\n";
@@ -204,6 +204,32 @@ try {
     check(!zz_has($conn, "account_requests", $oldRequest) && zz_has($conn, "account_requests", $newRequest), "sign-up requests go after a year");
 
     same(array_sum(retention_run($conn, false)), 0, "afterwards nothing more is due");
+
+    /* ---------- What is needed for only a few days ---------- */
+    $walkIn = function (float $days) use ($conn, $active): int {
+        $id = zz_appointment($conn, $active, $days, "window_closed");
+        $conn->query("UPDATE appointments SET visit_type = 'walk_in', walk_in_device = '" . str_repeat("a", 64) . "', created_at = '" . zz_ago($days) . "' WHERE id = {$id}");
+        return $id;
+    };
+    $counts = $walkIn(6.5);
+    $past = $walkIn(7.5);
+    $undo = fn(float $days): int => zz_insert($conn, "visit_undo", ["visit_id" => $stuckGroup, "action" => "done", "before_json" => "{}", "after_json" => "{}", "created_at" => zz_ago($days)]);
+    [$oldUndo, $newUndo] = [$undo(1.5), $undo(0.5)];
+    $person = fn(?float $removed): int => zz_insert($conn, "office_people", ["office_code" => ZZ_OFFICE, "full_name" => "Zzretain Person", "position" => "Clerk",
+        "agreed_at" => zz_ago(500), "removed_at" => $removed === null ? null : zz_ago($removed)]);
+    [$longGone, $justGone, $listed] = [$person(400), $person(100), $person(null)];
+    $phone = fn(int $id): ?string => $conn->query("SELECT walk_in_device FROM appointments WHERE id = {$id}")->fetch_row()[0];
+
+    $expected = ["walk-in phone codes" => 1, "undo records" => 1, "removed names" => 1];
+    same(retention_run_short($conn, false), $expected, "a dry run counts what is no longer needed");
+    check($phone($past) !== null, "and changes nothing");
+    same(retention_run_short($conn, true), $expected, "the cleanup clears each of them once");
+    check($phone($past) === null && $phone($counts) !== null, "the phone of a walk-in is forgotten after 7 days, when it no longer counts");
+    check(zz_has($conn, "appointments", $past), "the walk-in itself stays for the year");
+    check(!zz_has($conn, "visit_undo", $oldUndo) && zz_has($conn, "visit_undo", $newUndo), "copies for Undo go after a day");
+    check(!zz_has($conn, "office_people", $longGone) && zz_has($conn, "office_people", $justGone) && zz_has($conn, "office_people", $listed),
+        "a person taken off an office's list goes 1 year later");
+    same(array_sum(retention_run_short($conn, false)), 0, "and nothing more is due");
 } finally {
     if ($activities) {
         $conn->query("DELETE FROM audit_logs WHERE id IN (" . implode(",", $activities) . ")");

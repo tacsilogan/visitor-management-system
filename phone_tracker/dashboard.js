@@ -476,6 +476,8 @@
     const overview = {
         tab: "inside",
         inside: [],
+        /** Out for now, back later today for another office (ONE_VISIT.md). They don't count as inside. */
+        out: [],
         expected: [],
         left: [],
         summary: {},
@@ -643,12 +645,15 @@
         return button;
     }
 
-    function insideActions(visitor) {
+    /** What the guard does next for them: let through, let in, or end the visit. */
+    function insideActions(visitor, onlyEnd) {
         const box = element("div", "sd-cell sd-acts");
-        if (visitor.location_state !== "not_tracked") {
+        const group = (visitor.place || {}).group || "inside";
+        const next = onlyEnd ? GateVisitors.NEXT.inside : GateVisitors.NEXT[group];
+        if (visitor.location_state !== "not_tracked" && group !== "out") {
             box.appendChild(actionButton("Monitor", "monitor", visitor));
         }
-        box.appendChild(actionButton("End visit", "end", visitor, "is-end"));
+        box.appendChild(actionButton(next[1], next[0], visitor, next[0] === "end" ? "is-end" : "is-primary"));
         return box;
     }
 
@@ -666,10 +671,25 @@
         return cell(className, [element("span", "sd-main", main || "—"), sub ? element("span", "sd-sub", sub) : null]);
     }
 
+    /** The name; for someone inside or out for now, a button that opens their visit. */
+    function nameNode(visitor) {
+        const name = element("strong", "", visitor.visitor_full_name || "Visitor");
+        if (!visitor.place) {
+            return name;
+        }
+        const button = element("button", "sd-name");
+        button.type = "button";
+        button.dataset.sdAction = "open";
+        button.dataset.id = String(visitor.id);
+        button.setAttribute("aria-haspopup", "dialog");
+        button.appendChild(name);
+        return button;
+    }
+
     function whoCell(visitor) {
         const tags = element("span", "sd-sub sd-tags");
         tags.append(element("code", "", visitor.registration_id || ""), ...typeTags(visitor));
-        return cell("sd-who", [element("strong", "", visitor.visitor_full_name || "Visitor"), tags, namesLine(visitor)]);
+        return cell("sd-who", [nameNode(visitor), tags, namesLine(visitor)]);
     }
 
     function whereText(visitor) {
@@ -683,6 +703,13 @@
     }
 
     function bookedCell(visitor) {
+        const later = (visitor.place || {}).later;
+        if (visitor.place && visitor.place.group === "out") {
+            return cell("", [chip("is-stale", "Out since " + formatTime(visitor.place.paused_at))]);
+        }
+        if (later) {
+            return twoLine(formatTime(later.at) + (later.waiting ? ", waiting for an answer" : " today"), later.office_label);
+        }
         const slot = slotStatus(visitor);
         const until = visitor.scheduled_end_at ? element("span", "sd-sub", "Booked until " + formatTime(visitor.scheduled_end_at)) : null;
         if (slot && slot.tone === "danger") {
@@ -692,7 +719,8 @@
             return cell("", [chip("is-warn", slot.text), until]);
         }
         if (isWalkIn(visitor)) {
-            return twoLine("Walk-in", "No booked time");
+            const kept = ((visitor.place || {}).stops || []).find(function (stop) { return stop.state === "way"; });
+            return twoLine("Walk-in", kept ? kept.line : "No booked time");
         }
         return twoLine(visitor.scheduled_end_at ? "Until " + formatTime(visitor.scheduled_end_at) : "—", slot ? slot.text : "");
     }
@@ -714,21 +742,35 @@
         if (!needle) {
             return true;
         }
+        const people = (visitor.people || []).map(function (person) { return person.full_name; });
         return [visitor.visitor_full_name, visitor.registration_id, visitor.registration_code, visitor.office_label, visitor.purpose, visitor.subject]
-            .join(" ").toLowerCase().indexOf(needle) !== -1;
+            .concat(people).join(" ").toLowerCase().indexOf(needle) !== -1;
     }
 
+    /** Nobody in this tab has that name: says so, and where they are. */
     function noMatchPanel() {
-        return emptyPanel("No visitor here matches “" + overview.query.trim() + "”.");
+        const box = element("div", "sd-empty");
+        box.appendChild(element("p", "", "No visitor here matches “" + overview.query.trim() + "”."));
+        [["inside", "Inside now", overview.inside.concat(overview.out)], ["expected", "Expected", overview.expected], ["left", "Left today", overview.left]].forEach(function (list) {
+            const count = list[0] === overview.tab ? 0 : list[2].filter(matchesListQuery).length;
+            if (count) {
+                const button = element("button", "sd-act", count + " in " + list[1]);
+                button.type = "button";
+                button.dataset.sdShowTab = list[0];
+                box.appendChild(button);
+            }
+        });
+        return box;
     }
 
     function insideRow(visitor, attentionIds) {
         const row = element("div", "sd-row" + (attentionIds.has(visitor.id) ? " is-attention" : ""));
+        const out = Boolean(visitor.place && visitor.place.group === "out");
         row.append(
             whoCell(visitor),
-            twoLine(visitor.office_label, whereText(visitor), "sd-where"),
-            twoLine(formatTime(visitor.checked_in_at), formatDuration(secondsSince(visitor.checked_in_at)) + " inside", "sd-time"),
-            cell("", [locationChip(visitor)]),
+            twoLine((visitor.place && visitor.place.line) || visitor.office_label, whereText(visitor), "sd-where"),
+            twoLine(formatTime(visitor.checked_in_at), out ? "" : formatDuration(secondsSince(visitor.checked_in_at)) + " inside", "sd-time"),
+            cell("", [out ? element("span", "sd-sub", "Not on campus") : locationChip(visitor)]),
             bookedCell(visitor),
             insideActions(visitor)
         );
@@ -739,18 +781,26 @@
 
     function renderInsidePanel(attentionIds) {
         const panel = document.getElementById("sdPanelInside");
-        if (!overview.inside.length) {
-            panel.replaceChildren(emptyPanel("No visitors are inside the campus right now."));
-            return;
-        }
-        const list = overview.inside.filter(matchesListQuery);
+        const everyone = overview.inside.concat(overview.out);
+        const list = everyone.filter(matchesListQuery);
         if (!list.length) {
-            panel.replaceChildren(noMatchPanel());
+            panel.replaceChildren(overview.query.trim() ? noMatchPanel() : emptyPanel("No visitors are inside the campus right now."));
             return;
         }
-        panel.replaceChildren(headRow(INSIDE_HEAD), ...list.map(function (visitor) {
-            return insideRow(visitor, attentionIds);
-        }));
+        // Those the guard has something to do for come first; headings only when there is more than one group.
+        const groups = GateVisitors.GROUPS.map(function (group) {
+            return { title: group[1], visitors: list.filter(function (visitor) { return ((visitor.place || {}).group || "inside") === group[0]; }) };
+        }).filter(function (group) { return group.visitors.length; });
+        const rows = [headRow(INSIDE_HEAD)];
+        groups.forEach(function (group) {
+            if (groups.length > 1 || group.title !== "Inside") {
+                const heading = element("h2", "sd-group", group.title + " ");
+                heading.appendChild(element("span", "", group.visitors.length));
+                rows.push(heading);
+            }
+            group.visitors.forEach(function (visitor) { rows.push(insideRow(visitor, attentionIds)); });
+        });
+        panel.replaceChildren(...rows);
     }
 
     /** Home shows the first few visitors inside, those who need attention first. */
@@ -812,13 +862,9 @@
 
     function renderExpectedPanel() {
         const panel = document.getElementById("sdPanelExpected");
-        if (!overview.expected.length) {
-            panel.replaceChildren(emptyPanel("No more visitors are expected today."));
-            return;
-        }
         const list = overview.expected.filter(matchesListQuery);
         if (!list.length) {
-            panel.replaceChildren(noMatchPanel());
+            panel.replaceChildren(overview.query.trim() ? noMatchPanel() : emptyPanel("No more visitors are expected today."));
             return;
         }
         const rows = [headRow(["Visitor", "Going to", "Booked time", "Status", ""])];
@@ -849,13 +895,9 @@
 
     function renderLeftPanel() {
         const panel = document.getElementById("sdPanelLeft");
-        if (!overview.left.length) {
-            panel.replaceChildren(emptyPanel("No visitors have left yet today."));
-            return;
-        }
         const list = overview.left.filter(matchesListQuery);
         if (!list.length) {
-            panel.replaceChildren(noMatchPanel());
+            panel.replaceChildren(overview.query.trim() ? noMatchPanel() : emptyPanel("No visitors have left yet today."));
             return;
         }
         const rows = [headRow(["Visitor", "Went to", "In → out", "How the visit ended", ""])];
@@ -933,7 +975,7 @@
         }
         const body = element("div", "sd-alert-body");
         body.append(title, element("span", "sd-sub", facts.filter(Boolean).join(" · ")));
-        row.append(icon, body, insideActions(visitor));
+        row.append(icon, body, insideActions(visitor, true));
         return row;
     }
 
@@ -993,6 +1035,7 @@
         renderHomeInside(attentionIds);
         renderExpectedPanel();
         renderLeftPanel();
+        gateVisitors.refresh();
         if (document.getElementById("sdFind").value.trim()) {
             renderFind();
         }
@@ -1010,6 +1053,10 @@
         document.querySelectorAll("[data-sd-panel]").forEach(function (panel) {
             panel.hidden = panel.dataset.sdPanel !== name;
         });
+        // "1 in Expected" says where someone is, so it depends on the open tab.
+        if (overview.query.trim()) {
+            renderOverview();
+        }
     }
 
     function showNotice(message, reference) {
@@ -1049,6 +1096,7 @@
         }
         overview.expected.forEach(function (visitor) { add(visitor, "expected"); });
         overview.inside.forEach(function (visitor) { add(visitor, "inside"); });
+        overview.out.forEach(function (visitor) { add(visitor, "out"); });
         overview.left.forEach(function (visitor) { add(visitor, "left"); });
         dashboardState.visitors.forEach(function (visitor) { add(visitor, "record"); });
         // The people with each visitor, by their own name (GROUP_VISITS.md).
@@ -1131,13 +1179,16 @@
         } else if (match.where === "inside") {
             state = chip("is-live", "Inside since " + formatTime(visitor.checked_in_at));
             actions = insideActions(visitor);
+        } else if (match.where === "out") {
+            state = chip("is-stale", "Out for now");
+            actions = insideActions(visitor);
         } else if (match.where === "left") {
             state = chip("is-stale", "Left at " + formatTime(visitor.completed_at));
         } else {
             state = chip("is-stale", statusMeta(visitor).label);
         }
         const who = element("div", "sd-find-who");
-        who.append(element("strong", "", visitor.visitor_full_name || "Visitor"), element("span", "sd-sub", facts.filter(Boolean).join(" · ")));
+        who.append(nameNode(visitor), element("span", "sd-sub", facts.filter(Boolean).join(" · ")));
         row.append(who, state, actions);
         return row;
     }
@@ -1175,7 +1226,7 @@
 
     function findOverviewVisitor(id) {
         const key = Number(id);
-        return overview.inside.concat(overview.expected, overview.left, dashboardState.visitors).find(function (visitor) {
+        return overview.inside.concat(overview.out, overview.expected, overview.left, dashboardState.visitors).find(function (visitor) {
             return Number(visitor.id) === key;
         }) || null;
     }
@@ -1220,14 +1271,15 @@
             button.disabled = true;
         }
         try {
-            const data = await postJson("scan_appointment.php", { appointment_id: appointmentId, step: "check" });
+            const data = await postJson("scan_appointment.php", { appointment_id: appointmentId, step: "check", gate: gateVisitors.gate() });
             if (data && data.success && data.action === "check_ids") {
                 const dialog = document.getElementById("sdIdCheckDialog");
                 const card = openIdCheckDialog("Check in without the QR code", (data.people || []).length ? "Check their IDs" : "Check their ID", {
                     name: data.visitor_full_name || name,
                     facts: [
                         ["Going to", data.office_label || visitor.office_label || "—"],
-                        isWalkIn(visitor) ? ["Walk-in", "Pass until " + formatTime(visitor.scheduled_end_at)] : ["Booked", timeRange(visitor) || "—"],
+                        data.walk_in_time ? ["Walk-in", data.walk_in_time.line]
+                            : isWalkIn(visitor) ? ["Walk-in", "Pass until " + formatTime(visitor.scheduled_end_at)] : ["Booked", timeRange(visitor) || "—"],
                         ["Pass", data.registration_code || visitor.registration_id || "—"],
                     ],
                     people: data.people || [],
@@ -1235,12 +1287,14 @@
                     maxPeople: data.max_people,
                     onCheckIn: async function (answer) {
                         try {
-                            const result = await postJson("scan_appointment.php", { appointment_id: appointmentId, step: "confirm", holder: answer.holder, people: answer.people });
+                            const result = await postJson("scan_appointment.php", { appointment_id: appointmentId, step: "confirm", gate: gateVisitors.gate(), holder: answer.holder, people: answer.people });
                             if (result && result.success && result.action === "checked_in") {
                                 dialog.close();
                                 const inside = (result.people || []).filter(function (person) { return person.gate_status === "in"; }).length;
                                 showNotice(name + (inside ? " and " + inside + (inside === 1 ? " other" : " others") + " are" : " is")
-                                    + " checked in for " + (visitor.office_label || "their office") + ", without the QR code.");
+                                    + " checked in for " + (visitor.office_label || "their office") + ", without the QR code."
+                                    + (result.walk_in_time ? " " + result.walk_in_time.line : "")
+                                    + ((result.joined || []).length ? " Also today: " + result.joined.join("; ") + ". No other scan needed." : ""));
                                 closeFind();
                                 selectListTab("inside");
                                 await loadSecurityDashboard();
@@ -1469,7 +1523,7 @@
         showMessage("securityDashboardError", "");
         showMessage("sdError", "");
         try {
-            const data = await fetchJson("security_dashboard.php");
+            const data = await fetchJson("security_dashboard.php?gate=" + encodeURIComponent(gateVisitors.gate()));
             if (!data || !data.success) {
                 const message = (data && data.message) || "Could not load visitor records.";
                 showMessage("sdError", message);
@@ -1482,6 +1536,7 @@
             }
             overview.summary = data.summary || {};
             overview.inside = Array.isArray(data.inside) ? data.inside : [];
+            overview.out = Array.isArray(data.out) ? data.out : [];
             overview.expected = Array.isArray(data.expected) ? data.expected : [];
             overview.left = Array.isArray(data.left) ? data.left : [];
             dashboardState.visitors = Array.isArray(data.visitors) ? data.visitors : [];
@@ -1510,7 +1565,7 @@
             const data = await fetchJson("complete_appointment.php", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ id: appointmentId }),
+                body: JSON.stringify({ id: appointmentId, gate: gateVisitors.gate() }),
             });
             if (!data || !data.success) {
                 AppDialog.alert({ title: "Couldn't end the visit", message: (data && data.message) || "Please try again." });
@@ -1531,6 +1586,24 @@
             }
         }
     }
+
+    /* ---------- Visitors inside, at the gate (gate_visitors.js) ---------- */
+
+    const gateVisitors = GateVisitors.create({
+        api: function (url, body) {
+            return (body ? postJson(url, body) : fetchJson(url)).catch(function () { return null; });
+        },
+        find: function (id) {
+            return overview.inside.concat(overview.out).find(function (visitor) { return Number(visitor.id) === Number(id); }) || null;
+        },
+        reload: function () {
+            return Promise.all([loadSecurityDashboard(), loadLiveLocations(true)]);
+        },
+        monitor: openOnMap,
+        showGate: function () {
+            switchSecurityView("visitors", { history: "push" });
+        },
+    });
 
     /* ---------- Live map ---------- */
 
@@ -1914,6 +1987,9 @@
     function arrivalHow(arrival) {
         if (arrival.method === "gps") {
             return "confirmed by GPS" + (arrival.accuracy_meters != null ? " (±" + Math.round(arrival.accuracy_meters) + " m)" : "");
+        }
+        if (arrival.method === "office") {
+            return "received by the office";
         }
         return "confirmed by the visitor";
     }
@@ -2618,6 +2694,8 @@
         }
     });
     window.addEventListener("popstate", function () {
+        // Android closes a window itself. Where the page goes back instead, no window stays over the other page.
+        document.querySelectorAll("dialog[open]").forEach(function (dialog) { dialog.close(); });
         switchSecurityView(viewFromHash(window.location.hash), { history: "none" });
     });
 
@@ -2625,17 +2703,25 @@
 
     function openGateRegister() {
         GateRegister.open({
-            onRegistered: function (visit) {
+            gate: gateVisitors.gate(),
+            onRegistered: function (visit, message) {
                 // The confirmation (with the reference to give the visitor) is on Home.
                 switchSecurityView("dashboard", { history: "push" });
-                const others = Number(visit.people_count) || 0;
-                showNotice(visit.visitor_full_name + (others ? " and " + others + (others === 1 ? " other are" : " others are") : " is")
-                    + " checked in for " + visit.office_label + ". This visit is not tracked.", visit.registration_code);
+                showNotice(message, visit.registration_code);
                 selectListTab("inside");
                 loadSecurityDashboard();
             },
         });
     }
+
+    document.getElementById("sdVisitorsRegister").addEventListener("click", openGateRegister);
+    // "1 in Expected", when a search finds the visitor in another tab.
+    document.addEventListener("click", function (event) {
+        const button = event.target.closest("button[data-sd-show-tab]");
+        if (button) {
+            selectListTab(button.dataset.sdShowTab);
+        }
+    });
 
     document.getElementById("sdRegisterBtn").addEventListener("click", openGateRegister);
     document.getElementById("sdOpenMap").addEventListener("click", function () {
@@ -2685,10 +2771,10 @@
         const action = button.dataset.sdAction;
         if (action === "monitor" || action === "route") {
             openOnMap(visitor.id);
-        } else if (action === "end") {
-            completeVisit(visitor.id, visitor.visitor_full_name, button, visitor.registration_source === "gate"
-                ? "They were registered at the gate without the app, so ending the visit here is how they check out. Make sure they have left."
-                : null);
+        } else if (action === "open") {
+            gateVisitors.open(visitor.id);
+        } else if (action === "end" || action === "let_through" || action === "let_in") {
+            gateVisitors.act(action, visitor.id, button);
         } else if (action === "checkin") {
             checkInWithoutQr(visitor, button);
         }
@@ -2914,7 +3000,7 @@
 
     setPanelSize(rememberedPanelSize(), { remember: false });
     switchSecurityView(viewFromHash(window.location.hash), { history: "replace" });
-    loadSecurityDashboard();
+    gateVisitors.loadGates().then(loadSecurityDashboard);
     window.setInterval(function () {
         if (!document.hidden) {
             loadSecurityDashboard();

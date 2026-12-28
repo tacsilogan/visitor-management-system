@@ -172,6 +172,7 @@ not stopped). Distances are spoken only from readings accurate to 20 m or better
 | All stops done, or **Guide me out** | "All your office stops are done. Head to Main Gate. It's 140 meters away, …" |
 | At the gate | "You have arrived at Main Gate. Show your pass to the guard to check out." |
 | Stepped outside the campus | "You are outside the campus. Your visit ends automatically if you stay outside for 5 minutes." |
+| Stepped outside, with an office later today | "You are outside the campus. Your 2:00 PM visit is kept. Show your pass at the gate when you come back." (`ONE_VISIT.md`) |
 | Back inside | "Welcome back to the campus." |
 | Office has no pin | "IT Department isn't on the campus map yet. Please ask a guard for directions." |
 

@@ -49,6 +49,9 @@ The boundary is the polygon an administrator draws in **Campus map setup**.
   tracking session ends with `ended_reason = campus_exit`, and the next upload gets 409 so
   the app stops. Exits are also checked whenever the dashboards refresh, so a phone that
   stops sending after leaving is still handled.
+- **With an office later today the visit doesn't end.** A confirmed exit then only makes the visitor
+  "out for now" until the guard lets them in again (`ONE_VISIT.md`). Nothing is shared or stored
+  meanwhile, and readings the phone sends later for that time are dropped.
 - Without a saved boundary nothing is filtered, and the map says so.
 
 ## What Security sees (Visitor Monitoring)

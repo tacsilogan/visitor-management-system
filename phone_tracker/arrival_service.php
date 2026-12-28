@@ -70,13 +70,13 @@ function arrival_lookup(mysqli $conn, array $appointmentIds): array
     return $arrivals;
 }
 
-/** "confirmed by GPS (±4 m)" or "confirmed by the visitor". */
+/** "confirmed by GPS (±4 m)", "confirmed by the visitor" or "received by the office". */
 function arrival_method_text(?string $method, $accuracyMeters = null): string
 {
     if ($method === "gps") {
         return "confirmed by GPS" . ($accuracyMeters !== null ? " (±" . (int) round((float) $accuracyMeters) . " m)" : "");
     }
-    return $method === "visitor" ? "confirmed by the visitor" : "";
+    return ["visitor" => "confirmed by the visitor", "office" => "received by the office"][$method] ?? "";
 }
 
 /**
@@ -111,7 +111,7 @@ function arrival_record(
     try {
         $load = $conn->prepare(
             "SELECT id, status, office_code, visitor_full_name, arrived_at, arrival_method,
-                    arrival_distance_meters, arrival_accuracy_meters
+                    arrival_distance_meters, arrival_accuracy_meters" . visit_appointment_columns($conn) . "
              FROM appointments WHERE id = ? AND visitor_user_id = ? LIMIT 1 FOR UPDATE"
         );
         $load->bind_param("ii", $appointmentId, $visitorUserId);
@@ -121,6 +121,7 @@ function arrival_record(
         if (!$row) {
             throw new RuntimeException("Appointment not found", 404);
         }
+        $visitId = (int) ($row["visit_id"] ?? 0);
         if ($row["arrived_at"] !== null) {
             $conn->commit();
             return arrival_public($row) + ["already_recorded" => true];
@@ -137,6 +138,13 @@ function arrival_record(
         $update->bind_param("sddi", $method, $distanceMeters, $accuracyMeters, $appointmentId);
         $update->execute();
         $update->close();
+
+        $now = new DateTimeImmutable("now");
+        walk_in_at_office($conn, $appointmentId, $now, false);
+        if ($visitId > 0 && one_visit_ready($conn)) {
+            // The office they were at before is done by itself (ONE_VISIT.md).
+            visit_leave_office($conn, visit_flow(visit_stops($conn, $visitId, true), $now)["stops"], $appointmentId, (string) $row["office_code"], $now);
+        }
 
         $officeCode = (string) $row["office_code"];
         $officeLabel = appointment_office_label($officeCode);

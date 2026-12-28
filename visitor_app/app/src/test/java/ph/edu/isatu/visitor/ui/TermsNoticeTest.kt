@@ -40,10 +40,42 @@ class TermsNoticeTest {
         // Since Version 4, ISATU's answers are in place of the highlighted blanks.
         assertEquals(emptyList<String>(), TermsNotice.blanks)
         listOf(
-            "Version 6, effective ${TermsNotice.EFFECTIVE_DATE}",
+            "Version 7, effective ${TermsNotice.EFFECTIVE_DATE}",
             "If you are under 18, a parent or guardian must agree for you.",
             "mail@isatu.edu.ph",
         ).forEach { assertTrue("missing: $it", readable.contains(it)) }
+    }
+
+    @Test
+    fun versionSevenCoversOneVisitManyOffices() {
+        listOf(
+            // One scan at the gate for the whole visit (one_visit_service.php).
+            "One scan covers every office you visit that day.",
+            "you, an office, or a guard can add another office to the same visit",
+            // visit_inside_for_office(): a name, a number, a time and a count, and nothing else.
+            "Every office, while you are on campus:",
+            "your name, visit number, the time you came in, and how many people are with you",
+            "Not your contact details, and not where you are.",
+            // walk_in_service.php: WALK_IN_KEEP_MINUTES, WALK_IN_MISS_LIMIT and WALK_IN_MISS_DAYS.
+            "keeps a free time of the office for 15 minutes",
+            "If 3 of your walk-ins in 7 days are never used, walk-in is off for 7 days.",
+            // record_retention_service.php: RETENTION_WALK_IN_PHONE_DAYS.
+            "Which phone made a walk-in:",
+            "the person you want to see",
+            // Out for now: the server refuses positions until the guard's scan (api/v1/locations.php).
+            "nothing is shared in between",
+            "your visit ends, or waits for you if you have an office later that day",
+            "which can list visits by name",
+            "the paths visitors walked, without names",
+        ).forEach { assertTrue("missing: $it", readable.contains(it)) }
+        assertEquals(3, TermsNotice.WHAT_CHANGED.size)
+        TermsNotice.WHAT_CHANGED.forEach { (change, part) ->
+            assertTrue("empty change", change.isNotBlank())
+            // The part it names is a heading of the notice.
+            part.split(" · ").forEach { heading ->
+                assertTrue("no part named $heading", TermsNotice.BLOCKS.any { it is NoticeBlock.Heading && it.title == heading })
+            }
+        }
     }
 
     @Test
@@ -60,11 +92,6 @@ class TermsNoticeTest {
             "The people with you are not tracked.",
             "Visits (with the names of the people with you)",
         ).forEach { assertTrue("missing: $it", readable.contains(it)) }
-        assertEquals(3, TermsNotice.WHAT_CHANGED.size)
-        TermsNotice.WHAT_CHANGED.forEach { (change, part) ->
-            assertTrue("empty change", change.isNotBlank())
-            assertTrue("no part named for: $change", part.isNotBlank())
-        }
     }
 
     @Test

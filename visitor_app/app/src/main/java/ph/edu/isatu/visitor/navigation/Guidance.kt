@@ -57,6 +57,8 @@ data class CampusArea(
     val bufferMeters: Double = 25.0,
     val minimumAccuracyMeters: Double = 50.0,
     val exitSeconds: Int = 300,
+    /** "2:00 PM", an office later today: staying outside then keeps the visit (ONE_VISIT.md). */
+    val keptVisit: String? = null,
 )
 
 /**
@@ -239,10 +241,12 @@ class GuidanceEngine {
             if (!outsideWarned) {
                 outsideWarned = true
                 val minutes = max(1, (campus?.exitSeconds ?: 300) / 60)
+                val kept = campus?.keptVisit
                 prompts += say(
                     fix.timeMillis,
-                    "You are outside the campus. Your visit ends automatically if you stay outside " +
-                        "for $minutes ${plural(minutes, "minute")}.",
+                    "You are outside the campus. " +
+                        if (kept != null) "Your $kept visit is kept. Show your pass at the gate when you come back."
+                        else "Your visit ends automatically if you stay outside for $minutes ${plural(minutes, "minute")}.",
                     urgent = true,
                 )
             }

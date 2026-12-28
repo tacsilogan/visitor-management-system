@@ -4,19 +4,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.android.tools.screenshot.PreviewTest
 import java.time.LocalDate
 import ph.edu.isatu.visitor.data.AppReleaseData
@@ -30,8 +25,8 @@ import ph.edu.isatu.visitor.data.VisitorSummaryDto
 
 /*
  * Pictures of the people with a visitor (GROUP_VISITS.md) and of app 0.13.0's other new parts:
- * booking with people, Add a person, the names on the pass with Change, the update card on Home,
- * the gate's answers in the visit details, and agreeing to Version 6 of the notice.
+ * the names on the pass with Change, the update card on Home,
+ * the gate's answers in the visit details, and agreeing to Version 7 of the notice.
  *
  *   ./gradlew :app:updateDebugScreenshotTest
  *
@@ -80,48 +75,6 @@ private fun groupVisit(
     peopleEditable = editable,
 )
 
-/** The top of the Book tab, as BookingScreen draws it, down to "Anyone coming with you?". */
-@Composable
-private fun BookFrame(people: List<PersonRequest>) {
-    ISATUVisitorTheme {
-        Scaffold(
-            containerColor = AppBackground,
-            topBar = { MainTopBar(unreadCount = 0, busy = false, goldEdge = false, onNotifications = {}, onProfile = {}) },
-            bottomBar = { MainBottomBar(selected = 2) {} },
-        ) { padding ->
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Book a visit", style = MaterialTheme.typography.headlineMedium.copy(fontSize = 24.sp), color = IsatuBlueDark)
-                        Text("Choose how you'll visit the campus.", color = MutedInk, style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-                item {
-                    SelectionField(
-                        label = "Destination",
-                        selectedText = "Registrar's Office",
-                        placeholder = "Select an office",
-                        options = listOf("REG" to "Registrar's Office"),
-                        onSelect = {},
-                    )
-                }
-                item {
-                    Text("Visitor type", style = MaterialTheme.typography.titleMedium)
-                    Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        VisitTypeButton("Walk-in", selected = false, onClick = {}, modifier = Modifier.weight(1f))
-                        VisitTypeButton("Appointment", selected = true, onClick = {}, modifier = Modifier.weight(1f))
-                    }
-                }
-                item { PeopleWithYouCard(people, onAdd = {}, onRemove = {}) }
-            }
-        }
-    }
-}
-
 /** The pass screen with the people on it, as AppointmentDetailScreen draws it. */
 @Composable
 private fun GroupPassFrame(appointment: AppointmentDto, onChange: (() -> Unit)?) {
@@ -136,24 +89,6 @@ private fun GroupPassFrame(appointment: AppointmentDto, onChange: (() -> Unit)?)
             }
         }
     }
-}
-
-@PreviewTest
-@Preview(name = "Book, no one with you yet", widthDp = 360, heightDp = 800)
-@Composable
-fun BookAlone() = BookFrame(emptyList())
-
-@PreviewTest
-@Preview(name = "Book, three people with you", widthDp = 360, heightDp = 800)
-@Composable
-fun BookWithFamily() = BookFrame(family)
-
-@PreviewTest
-@Preview(name = "Add a person", widthDp = 360, heightDp = 800)
-@Composable
-fun AddPerson() = Box(Modifier.fillMaxSize()) {
-    BookFrame(family.take(1))
-    ISATUVisitorTheme { AddPersonSheet(onAdd = {}, onDismiss = {}) }
 }
 
 @PreviewTest
@@ -217,9 +152,9 @@ fun DetailsAfterTheGate() = ISATUVisitorTheme {
 }
 
 @PreviewTest
-@Preview(name = "Agree to Version 6", widthDp = 360, heightDp = 800)
+@Preview(name = "Agree to Version 7", widthDp = 360, heightDp = 800)
 @Composable
-fun AgreeVersionSix() = ISATUVisitorTheme {
+fun AgreeVersionSeven() = ISATUVisitorTheme {
     TermsAgreementScreen(busy = false, onAgree = {}, onSignOut = {})
 }
 

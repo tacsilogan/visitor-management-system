@@ -51,7 +51,26 @@ interface VisitorApi {
     suspend fun availability(
         @Query("office_code") officeCode: String,
         @Query("date") date: String,
+        @Query("person_id") personId: Long? = null,
     ): Response<ApiEnvelope<AvailabilityData>>
+
+    @GET("booking_options.php")
+    suspend fun bookingOptions(
+        @Query("office_code") officeCode: String,
+        @Query("person_id") personId: Long? = null,
+    ): Response<ApiEnvelope<BookingOptionsData>>
+
+    @GET("running_visit.php?offices=1")
+    suspend fun officesToAdd(): Response<ApiEnvelope<OfficeOptionsData>>
+
+    @GET("running_visit.php")
+    suspend fun whenToGo(
+        @Query("office_code") officeCode: String,
+        @Query("person_id") personId: Long? = null,
+    ): Response<ApiEnvelope<WhenChoicesData>>
+
+    @POST("running_visit.php")
+    suspend fun changeVisit(@Body request: ChangeVisitRequest): Response<ApiEnvelope<ChangeVisitData>>
 
     @GET("appointments.php")
     suspend fun appointments(

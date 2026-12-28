@@ -4,6 +4,8 @@ require_once __DIR__ . "/session_bootstrap.php";
 require_once __DIR__ . "/db.php";
 require_once __DIR__ . "/office_availability_service.php";
 require_once __DIR__ . "/visit_service.php";
+require_once __DIR__ . "/walk_in_service.php";
+require_once __DIR__ . "/one_visit_service.php";
 
 if ($_SERVER["REQUEST_METHOD"] !== "POST") {
     http_response_code(405);
@@ -33,8 +35,31 @@ if ($action === "reject" && strlen($reason) < 5) {
 }
 $reason = substr($reason, 0, 500);
 
+if ($action === "complete") {
+    // Meeting done: this office is finished, the visit goes on (ONE_VISIT.md).
+    try {
+        $done = visit_meeting_done($conn, $appointmentId, $officeCode, $actorId);
+        $answer = [
+            "success" => true,
+            "appointment_id" => $appointmentId,
+            "status" => "completed",
+            "message" => "Meeting with " . visit_first_name($done["name"]) . " is done.",
+            "undo_id" => $done["undo_id"],
+        ];
+    } catch (DomainException $error) {
+        $answer = ["success" => false, "message" => $error->getMessage()];
+    } catch (Throwable $error) {
+        error_log("Meeting done for appointment {$appointmentId}: " . $error->getMessage());
+        $answer = ["success" => false, "message" => "Could not save that. Try again."];
+    }
+    $conn->close();
+    echo json_encode($answer);
+    exit;
+}
+
 $conn->begin_transaction();
 try {
+    office_times_lock($conn, [$officeCode]);
     $visitColumns = visit_appointment_columns($conn);
     $lookup = $conn->prepare(
         "SELECT id, office_code, visitor_user_id, visitor_full_name, status,
@@ -53,11 +78,7 @@ try {
     }
     $isVisitStop = !empty($appointment["visit_id"]);
     $officeLabel = appointment_office_label($officeCode);
-    if ($action === "complete") {
-        if ($appointment["status"] !== "checked_in" || !$isVisitStop) {
-            throw new RuntimeException("Only a checked-in stop of a multi-stop visit can be marked done");
-        }
-    } elseif ($appointment["status"] !== "pending_approval") {
+    if ($appointment["status"] !== "pending_approval") {
         throw new RuntimeException("Only pending appointment requests can be processed");
     }
 
@@ -93,7 +114,7 @@ try {
         } else {
             $notificationMessage = "Your appointment for {$scheduleText} was approved. Your QR visitor pass is now available.";
         }
-    } elseif ($action === "reject") {
+    } else {
         $toStatus = "rejected";
         $update = $conn->prepare(
             "UPDATE appointments
@@ -105,19 +126,6 @@ try {
         $historyNote = "Declined: " . $reason;
         $notificationTitle = "Appointment declined";
         $notificationMessage = "The office declined your appointment. Reason: " . $reason;
-    } else {
-        // The office's meeting is over. The visit itself, and its GPS tracking, continue
-        // until Security checks the visitor out or the visit's last stop ends.
-        $toStatus = "completed";
-        $update = $conn->prepare(
-            "UPDATE appointments
-             SET status = 'completed', status_updated_at = NOW(), completed_at = NOW(), completed_by_user_id = ?
-             WHERE id = ? AND status = 'checked_in'"
-        );
-        $update->bind_param("ii", $actorId, $appointmentId);
-        $historyNote = "Meeting marked done by office personnel";
-        $notificationTitle = "Office stop completed";
-        $notificationMessage = "{$officeLabel} marked your meeting as done.";
     }
 
     if (!$update || !$update->execute() || $update->affected_rows !== 1) {
@@ -134,16 +142,8 @@ try {
     $history->execute();
     $history->close();
 
-    $visitorUserId = (int) $appointment["visitor_user_id"];
-    $notificationType = $action === "complete" ? "appointment.stop_completed" : "appointment." . $toStatus;
-    $notification = $conn->prepare(
-        "INSERT INTO app_notifications
-         (recipient_user_id, appointment_id, notification_type, title, message)
-         VALUES (?, ?, ?, ?, ?)"
-    );
-    $notification->bind_param("iisss", $visitorUserId, $appointmentId, $notificationType, $notificationTitle, $notificationMessage);
-    $notification->execute();
-    $notification->close();
+    // Nobody to tell when the guard registered them at the gate: they have no account.
+    visit_notify_visitor($conn, (int) $appointment["visitor_user_id"], $appointmentId, "appointment." . $toStatus, $notificationTitle, $notificationMessage);
 
     $audit = $conn->prepare(
         "INSERT INTO audit_logs
@@ -151,7 +151,7 @@ try {
          VALUES (?, ?, ?, 'appointment', ?, ?, ?)"
     );
     if ($audit) {
-        $auditAction = $action === "complete" ? "appointment.stop_completed" : "appointment." . $toStatus;
+        $auditAction = "appointment." . $toStatus;
         $entityId = (string) $appointmentId;
         $details = json_encode(["from_status" => $fromStatus, "to_status" => $toStatus, "reason" => $reason]);
         $ipAddress = substr((string) ($_SERVER["REMOTE_ADDR"] ?? ""), 0, 45);
@@ -163,9 +163,8 @@ try {
     $conn->commit();
     $conn->close();
     $messages = [
-        "approve" => $toStatus === "checked_in" ? "Appointment approved and added to the visitor's active visit" : "Appointment approved",
-        "reject" => "Appointment declined",
-        "complete" => "Meeting marked as done",
+        "approve" => $toStatus === "checked_in" ? "Approved. It joined the same visit." : "Appointment approved",
+        "reject" => "Declined. " . visit_first_name((string) $appointment["visitor_full_name"]) . " will be told.",
     ];
     echo json_encode([
         "success" => true,
@@ -176,5 +175,8 @@ try {
 } catch (Throwable $error) {
     $conn->rollback();
     $conn->close();
-    echo json_encode(["success" => false, "message" => $error->getMessage()]);
+    if ($error instanceof mysqli_sql_exception) {
+        error_log("Answer for appointment {$appointmentId}: " . $error->getMessage());
+    }
+    echo json_encode(["success" => false, "message" => $error instanceof mysqli_sql_exception ? "Could not save that. Try again." : $error->getMessage()]);
 }

@@ -25,19 +25,22 @@ Scan visitor pass page ("Visitor has no QR code?").
 
 Rules (`gate_register_visitor()`):
 
-- The office must have Office Personnel and be taking walk-ins now: the same rule as an app
-  walk-in (`office_walk_in_block_reason`), so not during a break, a closure, or outside
-  visitor hours, except within 30 minutes of opening again.
+- The office must have Office Personnel and be able to take a walk-in: the same rules as in the app
+  (`walk_in_offer()`, `PEOPLE_AND_WALKINS.md`). The list of offices says what each one can offer now:
+  "Free now", "Full until 10:30 AM", "Opens 1:00 PM", "Closed today". A full office can still be
+  chosen: "They can still go, and may wait."
+- The visitor gets the office's next free time, kept while they walk there. The guard sees it before
+  and after registering, to tell the visitor: "They get 10:30 AM, kept until 10:45 AM."
 - The visit is a walk-in with `registration_source = 'gate'`, no visitor account and no
   tracking. Its booked time is 4 hours from check-in, as for an app walk-in after check-in,
   so "Overstay" works the same way.
 - The office gets the usual "Walk-in visitor arriving" notice. The activity log records it as
   a check-in by that guard ("Registered … at the gate after an ID check"), with the notice
   version, and never the contact number.
+- There is no phone to say they arrived, so the office presses **Receive** when they are there. They
+  can go on to more offices without coming back to the gate (`ONE_VISIT.md`).
 - The visit ends when the guard taps **End visit** (there is no pass to scan out) or
-  automatically at the end of the day. (An office's "Mark done" is only for one stop of a
-  multi-office visit, so it does not apply here.) It is deleted after a year with every
-  other visit.
+  automatically at the end of the day. It is deleted after a year with every other visit.
 
 ## Check in without QR
 
@@ -60,7 +63,11 @@ What a guard does most, or must act on now, comes first and biggest:
    boundary, and lost signal (no position for over 3 minutes), with Monitor and End visit.
 5. Today's numbers, smaller.
 6. Tabs: **Inside now**, **Expected today**, **Left today**, and **All records** (the earlier
-   table with its status filter).
+   table with its status filter). **Inside now** is in groups by what the guard does next (Going to
+   the other site, On the way to this gate, Out for now, No office left, Inside), with one button for
+   each person: **Let through**, **Let in** or **End visit**, all without a scan. A visitor opens in a
+   window with their offices, **Add an office** and **Out for now** (`ONE_VISIT.md`). The guard picks
+   their gate once at the top; it is the same choice as on the Scan page.
 
 `security_dashboard.php` returns `inside`, `expected` and `left` with each visitor's location
 state (`monitor_visitors()`), without exact positions, which stay on the live map. A gate
@@ -72,8 +79,9 @@ visitor's location state is `not_tracked`.
   `checked_in_without_qr` on `appointments`.
 - `gate_service.php`, `gate_options.php`, `gate_register.php`, `gate_register.js` (the form,
   shared by both pages).
-- `scan_appointment.php` (check in without QR), `security_dashboard.php`, `dashboard.html`,
-  `dashboard.js`, `security_scan.html`, `security_scan.js`, `monitoring_service.php`.
+- `scan_appointment.php` (check in without QR), `security_dashboard.php`, `inside_visits.php`,
+  `dashboard.html`, `dashboard.js`, `gate_visitors.js`, `send_on.js`, `security_scan.html`,
+  `security_scan.js`, `monitoring_service.php`.
 - Office detail (`office_appointment.php`, `offices.js`), activity log (`activity_service.php`),
   Admin analytics and its Excel export (`admin_analytics.php`, `analytics_export.php`).
 - `tools/gate_registration_test.php`, run by the GitHub "Server image" check.

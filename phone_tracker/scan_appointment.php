@@ -8,6 +8,7 @@ require_once __DIR__ . "/monitoring_service.php";
 require_once __DIR__ . "/gate_service.php";
 require_once __DIR__ . "/visit_people_service.php";
 require_once __DIR__ . "/gate_pass_service.php";
+require_once __DIR__ . "/walk_in_service.php";
 
 // A first scan of a pass shows whose it is and everyone on it; the guard checks each adult's ID,
 // then checks them in (GROUP_VISITS.md). "step" says which part this request is:
@@ -37,6 +38,21 @@ $input = json_decode(file_get_contents("php://input"), true);
 if (!is_array($input)) {
     echo json_encode(["success" => false, "message" => "Invalid request body"]);
     exit;
+}
+
+/** Other bookings of the visitor for today join this check-in, so they need no scan of their own (ONE_VISIT.md). */
+function scan_join_today(mysqli $conn, int $appointmentId, int $guardUserId): array
+{
+    $conn->begin_transaction();
+    try {
+        $joined = visit_join_today($conn, $appointmentId, $guardUserId, new DateTimeImmutable("now"));
+        $conn->commit();
+        return $joined;
+    } catch (Throwable $error) {
+        $conn->rollback();
+        error_log("Joining today's bookings of appointment {$appointmentId}: " . $error->getMessage());
+        return [];
+    }
 }
 
 $token = isset($input["token"]) ? preg_replace("/[^a-f0-9]/i", "", (string) $input["token"]) : "";
@@ -102,7 +118,7 @@ if ($visitId > 0) {
                 exit;
             }
         }
-        $response = visit_handle_scan($conn, $visitId, $securityUserId, $step, $answer);
+        $response = visit_handle_scan($conn, $visitId, $securityUserId, $step, $answer, $gate);
         if ($withoutQr && !empty($response["success"]) && ($response["action"] ?? "") === "checked_in" && gate_schema_ready($conn)) {
             $mark = $conn->prepare("UPDATE appointments SET checked_in_without_qr = 1 WHERE visit_id = ? AND status = 'checked_in'");
             $mark->bind_param("i", $visitId);
@@ -112,11 +128,14 @@ if ($visitId > 0) {
         if (($response["action"] ?? "") === "checked_in") {
             $response["people"] = visit_people_payloads(visit_people_list($conn, ["appointment_id" => null, "visit_id" => $visitId]));
             gate_pass_record($conn, (int) $response["appointment_id"], $visitId, "check_in", $gate, $securityUserId);
+            $response["joined"] = scan_join_today($conn, (int) $response["appointment_id"], $securityUserId);
         }
         if (($response["action"] ?? "") === "check_ids") {
             // Their first office is at the other site: the guard points them there.
-            $codes = array_column(array_filter(visit_stops($conn, $visitId), fn (array $stop): bool => $stop["status"] === "approved"), "office_code");
-            $response["site_note"] = gate_pass_site_note($conn, $gate, $codes);
+            $approved = array_values(array_filter(visit_stops($conn, $visitId), fn (array $stop): bool => $stop["status"] === "approved"));
+            $response["site_note"] = gate_pass_site_note($conn, $gate, array_column($approved, "office_code"));
+            $response["walk_in_time"] = walk_in_scan_preview($conn, (int) $approved[0]["id"], new DateTimeImmutable("now"),
+                presence_far_from($conn, $gate, (string) $approved[0]["office_code"]));
         }
     }
     $conn->close();
@@ -271,6 +290,8 @@ $pass = ["appointment_id" => $appointmentId, "visit_id" => null];
 if ($step === "check") {
     $response = visit_people_check_response($conn, $details, $pass);
     $response["site_note"] = gate_pass_site_note($conn, $gate, [(string) $appt["office_code"]]);
+    $response["walk_in_time"] = walk_in_scan_preview($conn, $appointmentId, new DateTimeImmutable("now"),
+        presence_far_from($conn, $gate, (string) $appt["office_code"]));
     $conn->close();
     echo json_encode($response);
     exit;
@@ -289,8 +310,10 @@ try {
     exit;
 }
 
+$far = presence_far_from($conn, $gate, (string) $appt["office_code"]);
 $conn->begin_transaction();
 try {
+    office_times_lock($conn, [(string) $appt["office_code"]]);
     $updateSql =
         "UPDATE appointments
          SET status = 'checked_in', status_updated_at = NOW(), checked_in_at = NOW(), checked_in_by_user_id = ?";
@@ -341,6 +364,9 @@ try {
         $used->close();
     }
 
+    // A walk-in keeps its time for the walk to the office, or gets the next free one now.
+    $walkInTime = walk_in_checked_in($conn, [$appointmentId], new DateTimeImmutable("now"), $far);
+
     // The visitor's ID and each person's result, written with the check-in.
     $recorded = visit_people_record_check($conn, $pass, [$appointmentId], $answer, $securityUserId);
 
@@ -372,6 +398,8 @@ try {
 
 // Noted at the gate the guard stands at (GATE_TYPES.md).
 gate_pass_record($conn, $appointmentId, null, "check_in", $gate, $securityUserId);
+$joined = scan_join_today($conn, $appointmentId, $securityUserId);
+$pass = visit_people_pass_for_row(["id" => $appointmentId, "visit_id" => visit_for_appointment($conn, $appointmentId)["id"] ?? null]);
 $people = visit_people_payloads(visit_people_list($conn, $pass));
 $conn->close();
 echo json_encode(array_merge($details, [
@@ -381,5 +409,7 @@ echo json_encode(array_merge($details, [
     "status" => "checked_in",
     "checked_in_at" => date("Y-m-d H:i:s"),
     "used_time_override" => $hasOverride,
+    "walk_in_time" => $walkInTime,
+    "joined" => $joined,
     "people" => $people,
 ]));

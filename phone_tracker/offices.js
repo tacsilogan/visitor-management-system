@@ -1,5 +1,5 @@
 /*
- * Office Personnel dashboard (OFFICE_MOBILE.md). Five pages share one menu: a bar at the bottom on
+ * Office Personnel dashboard (OFFICE_MOBILE.md). The pages share one menu: a bar at the bottom on
  * phones, a strip of icons on tablets and the blue side menu on laptops.
  *   Today     the office's status with Pause, visitors who can't find the office, the requests
  *             waiting for an answer and today's visitors in groups.
@@ -7,6 +7,7 @@
  *   Visits    every record: Today, Upcoming, Past, All, with search and a status filter.
  *   Hours     the weekly hours one day at a time, each booking's length and capacity,
  *             temporary changes and "Accepting visitors". A Save bar appears after a change.
+ *   People    the people visitors can ask for (office_people.js, PEOPLE_AND_WALKINS.md).
  *   Menu      the account, profile, notifications, refresh and sign out.
  * Details and forms open as sheets (from the bottom on phones, from the right on laptops), and
  * the phone's Back button closes an open sheet before it leaves the page.
@@ -19,7 +20,7 @@
     }
 
     const dayNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-    const VIEWS = ["today", "requests", "visits", "hours", "menu"];
+    const VIEWS = ["today", "inside", "requests", "visits", "hours", "people", "menu"];
     // Addresses from the old page (bookmarks, the visitor emails' links) still open the right place.
     const OLD_VIEWS = { dashboard: "today", history: "visits", availability: "hours" };
     const VISITS_PAGE = 30;
@@ -29,6 +30,12 @@
     const state = {
         summary: {},
         appointments: [],
+        // The office's people to visit, and whose requests are shown: "", "none" or a person's id.
+        people: [],
+        personFilter: "",
+        // Everyone inside the campus now (ONE_VISIT.md), and the search on that page.
+        inside: null,
+        insideQuery: "",
         notifications: [],
         unread: 0,
         office: null,
@@ -60,6 +67,7 @@
     };
 
     const ICON = {
+        person: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M5 20.5a7 7 0 0 1 14 0"/></svg>',
         people: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 20v-1.5a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4V20"/><circle cx="9.5" cy="7.5" r="3.5"/><path d="M17 11a3 3 0 1 0 0-6M21 20v-1.5a4 4 0 0 0-3-3.9"/></svg>',
         clock: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
         check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
@@ -71,6 +79,7 @@
         mail: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>',
         trash: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>',
         plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+        send: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
     };
 
     // ---------- Small helpers ----------
@@ -109,12 +118,13 @@
 
     /**
      * A short message at the bottom. Shown as a popover where the browser has them, so it also
-     * shows above an open sheet (sheets sit in the browser's top layer).
+     * shows above an open sheet (sheets sit in the browser's top layer). With an undo id it also
+     * has an Undo button, and stays longer.
      */
-    function toast(message, stateName) {
+    function toast(message, stateName, undoId) {
         const element = byId("officeToast");
         const popover = typeof element.showPopover === "function";
-        element.textContent = message;
+        element.innerHTML = "<span>" + esc(message) + "</span>" + (undoId ? '<button type="button" data-undo="' + Number(undoId) + '">Undo</button>' : "");
         element.dataset.state = stateName || "success";
         element.hidden = false;
         if (popover) {
@@ -138,7 +148,7 @@
                 }
             }
             element.hidden = true;
-        }, 4200);
+        }, undoId ? 9000 : 4200);
     }
 
     async function fetchJson(url, options) {
@@ -304,8 +314,21 @@
         return row.visit_id && row.stop_number && row.visit_stop_count ? "Stop " + row.stop_number + " of " + row.visit_stop_count : "";
     }
 
-    /** "At your office since 9:28 AM · GPS ±4 m", from the visitor's phone. */
+    /** Where a visitor of today is in their visit (ONE_VISIT.md), or null outside a running visit. */
+    function flowOf(row) {
+        return row.flow || null;
+    }
+
+    /** A walk-in shows the time that is kept for it, once it has one. */
+    function startOf(row) {
+        return row.visit_type === "walk_in" && row.time_start_at && !row.time_lost_at ? row.time_start_at : row.scheduled_start_at;
+    }
+
+    /** "At your office since 9:28 AM · GPS ±4 m": from the visitor's phone, or from Receive. */
     function arrivalText(row) {
+        if (row.arrival_method === "office") {
+            return "At your office since " + clock(row.arrived_at);
+        }
         const how = row.arrival_method === "gps"
             ? "GPS" + (row.arrival_accuracy_meters != null ? " ±" + Math.round(Number(row.arrival_accuracy_meters)) + " m" : "")
             : "they tapped I'm here";
@@ -313,6 +336,9 @@
     }
 
     function arrivalSentence(row) {
+        if (row.arrival_method === "office") {
+            return "since " + clock(row.arrived_at) + ".";
+        }
         const how = row.arrival_method === "gps"
             ? "confirmed by GPS" + (row.arrival_accuracy_meters != null ? " (±" + Math.round(Number(row.arrival_accuracy_meters)) + " m)" : "")
             : "confirmed by the visitor";
@@ -325,6 +351,9 @@
             return "Didn't check in before " + clock(row.scheduled_end_at);
         }
         const at = row.completed_at ? clock(row.completed_at) : "";
+        if (row.done_note) {
+            return "Done by itself" + (at ? ", " + at : "") + ", " + row.done_note;
+        }
         if (row.visit_id) {
             return "Meeting done" + (at ? ", " + at : "");
         }
@@ -350,8 +379,16 @@
             return { label: "Waiting for visitor", className: "is-blue" };
         case "approved":
             return { label: "Approved", className: "is-green" };
-        case "checked_in":
-            return row.arrived_at ? { label: "At your office", className: "is-green" } : { label: "On campus", className: "is-blue" };
+        case "checked_in": {
+            const flow = flowOf(row);
+            if (row.arrived_at) {
+                return { label: "At your office", className: "is-green" };
+            }
+            if (flow && flow.paused) {
+                return { label: "Out for now", className: "is-amber" };
+            }
+            return flow && flow.state === "booked" ? { label: "Later today", className: "" } : { label: "On the way", className: "is-blue" };
+        }
         case "completed":
             return { label: "Completed", className: "" };
         case "rejected":
@@ -387,7 +424,7 @@
         if (!query) {
             return true;
         }
-        return [row.visitor_full_name, row.visitor_email, row.registration_code, row.purpose, row.subject, row.destination]
+        return [row.visitor_full_name, row.visitor_email, row.registration_code, row.purpose, row.subject, row.destination, row.person ? row.person.name : ""]
             .join(" ").toLowerCase().indexOf(query.toLowerCase()) !== -1;
     }
 
@@ -475,7 +512,7 @@
         }
     }
 
-    document.querySelectorAll("dialog.ofc-sheet").forEach(function (dialog) {
+    function readySheet(dialog) {
         dialog.addEventListener("close", function () {
             const index = sheets.indexOf(dialog);
             if (index !== -1) {
@@ -494,7 +531,32 @@
                 dialog.close();
             }
         });
-    });
+    }
+
+    document.querySelectorAll("dialog.ofc-sheet").forEach(readySheet);
+
+    let builtSheets = 0;
+
+    /**
+     * Builds and opens a sheet that is removed again when it closes. o: title and sub (HTML
+     * allowed: escape them), body, foot, drawer (from the right on laptops). Returns the dialog.
+     */
+    function buildSheet(o) {
+        const dialog = document.createElement("dialog");
+        builtSheets += 1;
+        dialog.id = "officeBuiltSheet" + builtSheets;
+        dialog.className = "ofc-sheet" + (o.drawer ? " is-drawer" : "");
+        dialog.setAttribute("aria-labelledby", dialog.id + "Title");
+        dialog.innerHTML = '<header class="ofc-sheet-head"><div><h2 id="' + dialog.id + 'Title">' + o.title + "</h2>" +
+            (o.sub ? '<p class="ofc-note">' + o.sub + "</p>" : "") + "</div>" +
+            '<button class="ofc-x" type="button" data-close-sheet aria-label="Close">' + ICON.x + "</button></header>" +
+            '<div class="ofc-sheet-body">' + o.body + "</div>" + (o.foot ? '<footer class="ofc-sheet-foot">' + o.foot + "</footer>" : "");
+        document.body.appendChild(dialog);
+        readySheet(dialog);
+        dialog.addEventListener("close", function () { dialog.remove(); });
+        openSheet(dialog);
+        return dialog;
+    }
 
     // ---------- Pages ----------
 
@@ -522,7 +584,10 @@
             panel.hidden = panel.dataset.officePanel !== view;
         });
         document.querySelectorAll(".office-sidebar [data-office-view], .ofc-tabbar [data-office-view]").forEach(function (button) {
-            const active = button.dataset.officeView === view;
+            // On phones People to visit is opened from the Menu.
+            const active = button.dataset.officeView === view
+                || (view === "inside" && button.classList.contains("ofc-tab") && button.dataset.officeView === "today")
+                || (view === "people" && button.classList.contains("ofc-tab") && button.dataset.officeView === "menu");
             button.classList.toggle("is-active", active);
             if (active) {
                 button.setAttribute("aria-current", "page");
@@ -539,6 +604,12 @@
         }
         if (view === "hours" && !state.availabilityLoaded) {
             loadAvailability();
+        }
+        if (view === "people") {
+            people.show(byId("officePeopleList"));
+        }
+        if (view === "inside") {
+            loadInside();
         }
         updateSaveBar();
         if (changed) {
@@ -683,10 +754,14 @@
             state.office = dashboard.office || null;
             state.profile = dashboard.profile || state.profile;
             state.appointments = Array.isArray(appointments.data) ? appointments.data : [];
+            state.people = Array.isArray(appointments.office_people) ? appointments.office_people : [];
             state.loaded = true;
             state.updatedAt = new Date();
             showError("officePageError", "");
             renderAll();
+            if (state.view === "inside") {
+                loadInside();
+            }
             return true;
         } catch (error) {
             if (error.message !== "Not authenticated") {
@@ -704,6 +779,70 @@
         renderVisits();
         renderNotifications();
         setText("officeMenuUpdated", state.updatedAt ? "Updated " + clock(state.updatedAt) : "Not updated yet");
+    }
+
+    // ---------- People to visit ----------
+
+    const people = window.OfficePeople.create({
+        api: function (url, body) {
+            return (body === undefined ? fetchJson(url) : postJson(url, body)).catch(function (error) {
+                return { success: false, message: error.message === "Not authenticated" ? "" : "Could not reach the server." };
+            });
+        },
+        openSheet: buildSheet,
+        closeSheet: function (dialog) { closeSheets([dialog]); },
+        toast: toast,
+        changed: function (list) {
+            state.people = list.people;
+            renderToday();
+            renderRequests();
+        },
+    });
+
+    /** "For Maria Santos", with Change; or "For anyone in the office", with Assign. */
+    function personLine(row) {
+        const open = ["pending_approval", "reschedule_proposed", "approved", "checked_in"].indexOf(row.status) !== -1;
+        if (!row.person && !(open && state.people.length)) {
+            return "";
+        }
+        const listed = row.person ? state.people.find(function (person) { return person.id === row.person.id; }) : null;
+        const day = String(row.scheduled_start_at || "").slice(0, 10);
+        const away = listed && row.visit_type !== "walk_in" && listed.away_through && day <= listed.away_through;
+        const text = !row.person ? "For anyone in the office" : away ? row.person.name + " is away that day" : "For " + row.person.name;
+        return '<div class="ppl-for' + (away && open ? " is-away" : "") + '">' + ICON.person + "<span>" + esc(text) +
+            (row.person && row.person.before ? "<small>In place of " + esc(row.person.before) + "</small>" : "") + "</span>" +
+            (open && state.people.length ? '<button class="ofc-link" type="button" data-give-visit="' + Number(row.id) + '">' + (row.person ? "Change" : "Assign") + "</button>" : "") + "</div>";
+    }
+
+    function forPerson(row) {
+        return state.personFilter === "" || (state.personFilter === "none" ? !row.person : Boolean(row.person) && String(row.person.id) === state.personFilter);
+    }
+
+    function renderPersonChips(rows) {
+        const host = byId("officePersonChips");
+        host.hidden = !state.people.length;
+        if (host.hidden) {
+            state.personFilter = "";
+            return;
+        }
+        const chips = [["", "Everyone"]].concat(state.people.map(function (person) { return [String(person.id), person.name]; }), [["none", "No one chosen"]]);
+        if (!chips.some(function (chip) { return chip[0] === state.personFilter; })) {
+            state.personFilter = "";
+        }
+        host.innerHTML = chips.map(function (chip) {
+            const count = chip[0] === "" ? rows.length : rows.filter(function (row) { return chip[0] === "none" ? !row.person : row.person && String(row.person.id) === chip[0]; }).length;
+            const on = chip[0] === state.personFilter;
+            return '<button type="button" data-person-filter="' + chip[0] + '" class="' + (on ? "is-active" : "") + '" aria-pressed="' + on + '">' + esc(chip[1]) + " " + count + "</button>";
+        }).join("");
+    }
+
+    function renderWhoIsIn() {
+        const host = byId("officeWhoIsIn");
+        host.hidden = !state.loaded || !state.people.length;
+        host.innerHTML = host.hidden ? "" : '<p class="ofc-tg-title"><i></i>Who is in</p><ul class="ppl-list is-short">' + state.people.map(function (person) {
+            return '<li class="ppl-row">' + window.OfficePeople.face(person.name) + '<div class="ppl-who"><strong>' + esc(person.name) + "</strong>" +
+                '<span class="ppl-chips">' + window.OfficePeople.statusChip(person) + '</span></div><div class="ppl-actions">' + window.OfficePeople.awayButton(person) + "</div></li>";
+        }).join("") + "</ul>";
     }
 
     // ---------- A visitor who can't find the office ----------
@@ -742,10 +881,15 @@
 
     function todayGroups() {
         const rows = state.appointments.filter(function (row) { return isToday(row.scheduled_start_at); }).sort(byStart);
+        // Inside, but with a time later today, or out until then.
+        const waits = function (row) {
+            const flow = flowOf(row);
+            return Boolean(flow) && (flow.paused || flow.state === "booked");
+        };
         return {
             here: rows.filter(function (row) { return row.status === "checked_in" && row.arrived_at; }),
-            campus: rows.filter(function (row) { return row.status === "checked_in" && !row.arrived_at; }),
-            later: rows.filter(function (row) { return row.status === "approved"; }),
+            campus: rows.filter(function (row) { return row.status === "checked_in" && !row.arrived_at && !waits(row); }),
+            later: rows.filter(function (row) { return row.status === "approved" || (row.status === "checked_in" && !row.arrived_at && waits(row)); }),
             done: rows.filter(function (row) { return row.status === "completed" || row.status === "window_closed"; }),
         };
     }
@@ -777,8 +921,9 @@
 
     function todayItem(row, group) {
         const help = helpFor(row.id);
-        const start = parseServerDate(row.scheduled_start_at);
+        const start = parseServerDate(startOf(row));
         const time = start ? clock(start) : "";
+        const flow = flowOf(row);
         const notes = [];
         if (help) {
             notes.push('<span class="ofc-tnote is-red">' + ICON.alert + "Can't find your office · " + esc(agoText(help.created_at)) + "</span>");
@@ -790,18 +935,19 @@
         }
         if (group === "here") {
             notes.push('<span class="ofc-tnote is-green">' + ICON.pin + esc(arrivalText(row)) + "</span>");
-        } else if (group === "campus") {
-            notes.push('<span class="ofc-tnote">' + esc(isGate(row)
-                ? "Registered at the gate, " + clock(row.checked_in_at) + " · no app"
-                : "Checked in at the gate, " + clock(row.checked_in_at)) + "</span>");
+        } else if (group === "campus" && !(flow && flow.from && row.subject.endsWith(flow.from))) {
+            notes.push('<span class="ofc-tnote">' + esc(flow && flow.from ? "From " + flow.from
+                : "From the gate, " + clock(row.checked_in_at) + (isGate(row) ? " · no app" : "")) + "</span>");
         } else if (group === "done") {
             notes.push('<span class="ofc-tnote">' + esc(endedText(row)) + "</span>");
+        } else if (row.status === "approved" && row.visit_type === "walk_in") {
+            notes.push('<span class="ofc-tnote">' + esc(row.time_start_at && !row.time_lost_at
+                ? "Not at the gate yet" + (row.time_kept_until ? ", time kept until " + clock(row.time_kept_until) : "") : "Not at the gate yet, no set time") + "</span>");
         }
         const stop = stopLabel(row);
-        if (stop && group !== "done") {
+        if (stop && !flow && group !== "done") {
             notes.push('<span class="ofc-tnote">' + esc(stop) + "</span>");
         }
-        const canFinish = row.status === "checked_in" && row.visit_id;
         const classes = ["ofc-titem"];
         if (group === "here") {
             classes.push("is-here");
@@ -823,8 +969,39 @@
             '<button class="ofc-tbody" type="button" data-open-appointment="' + Number(row.id) + '">' +
             "<strong>" + esc(row.visitor_full_name) + (row.visit_type === "walk_in" ? '<span class="ofc-chip">Walk-in</span>' : "") + groupChip(row) + "</strong>" +
             "<span>" + esc(purposeLine(row)) + "</span>" + names + notes.join("") + "</button>" +
-            (canFinish ? '<button class="ofc-btn is-small" type="button" data-meeting-done="' + Number(row.id) + '">' + ICON.check + "Meeting done</button>" : "") +
-            "</li>";
+            (group === "done" ? "" : personLine(row)) + flowLine(row, group) + flowButtons(row, group) + "</li>";
+    }
+
+    /** The strip under a visitor of today: their kept time, or where they go after this office. */
+    function flowLine(row, group) {
+        const flow = flowOf(row);
+        if (!flow) {
+            return "";
+        }
+        if (group === "here" && flow.next) {
+            return '<div class="ofc-flow">' + ICON.send + "<span>Going next to " + esc(flow.next) + "</span></div>";
+        }
+        if (group === "campus" && row.visit_type === "walk_in" && flow.line !== "On the way") {
+            return '<div class="ofc-flow' + (flow.kept ? "" : " is-plain") + '">' + ICON.clock + "<span>" + esc(flow.line) + "</span>" +
+                (flow.kept ? '<button class="ofc-link" type="button" data-free-time="' + Number(row.id) + '">Free this time</button>' : "") + "</div>";
+        }
+        return "";
+    }
+
+    function flowButtons(row, group) {
+        const flow = flowOf(row);
+        const id = Number(row.id);
+        if (!flow || row.status !== "checked_in") {
+            return "";
+        }
+        if (flow.paused) {
+            return '<div class="ofc-tacts"><span class="ofc-chip is-amber">Out for now, coming back</span></div>';
+        }
+        if (group === "here") {
+            return '<div class="ofc-tacts"><button class="ofc-btn is-small' + (flow.next ? " is-quiet" : "") + '" type="button" data-send-on="' + id + '">' + ICON.send + "Send to another office</button>" +
+                '<button class="ofc-btn is-small is-quiet" type="button" data-meeting-done="' + id + '">' + ICON.check + "Meeting done</button></div>";
+        }
+        return '<div class="ofc-tacts"><button class="ofc-btn is-small is-approve" type="button" data-receive="' + id + '">' + ICON.check + "Receive</button></div>";
     }
 
     function renderToday() {
@@ -857,7 +1034,7 @@
                 : "");
         }
 
-        const labels = [["here", "Here now", "is-green"], ["campus", "On campus", "is-blue"], ["later", "Later today", ""], ["done", "Done", ""]];
+        const labels = [["here", "Here now", "is-green"], ["campus", "On the way", "is-blue"], ["later", "Later today", ""], ["done", "Done today", ""]];
         const html = labels.map(function (entry) {
             const rows = groups[entry[0]];
             if (!rows.length) {
@@ -868,6 +1045,80 @@
                 rows.map(function (row) { return todayItem(row, entry[0]); }).join("") + "</ul></div>";
         }).join("");
         byId("officeTodayGroups").innerHTML = html || '<p class="ofc-empty">No visitors today yet.</p>';
+        renderWhoIsIn();
+    }
+
+    // ---------- Inside campus now, and what an office does with a visitor (ONE_VISIT.md) ----------
+
+    async function loadInside() {
+        const data = await fetchJson("inside_visits.php").catch(function () { return null; });
+        if (data && data.success) {
+            state.inside = data.visitors;
+            showError("officeInsideError", "");
+        } else {
+            showError("officeInsideError", (data && data.message) || "Could not reach the server.");
+        }
+        renderInside();
+    }
+
+    function renderInside() {
+        const list = byId("officeInsideList");
+        if (!state.inside) {
+            list.innerHTML = '<li class="ofc-empty">Loading…</li>';
+            return;
+        }
+        const query = state.insideQuery.toLowerCase();
+        const rows = state.inside.filter(function (visitor) { return (visitor.name + " " + visitor.number).toLowerCase().indexOf(query) !== -1; });
+        list.innerHTML = rows.map(function (visitor) {
+            return '<li class="ppl-row">' + window.OfficePeople.face(visitor.name) + '<div class="ppl-who"><strong>' + esc(visitor.name) +
+                (visitor.people_count > 1 ? ' <span class="ofc-chip">' + Number(visitor.people_count) + " people</span>" : "") + "</strong>" +
+                "<small>Came in " + esc(clock(visitor.checked_in_at)) + ", " + esc(visitor.number) + "</small></div>" +
+                '<div class="ppl-actions">' + (visitor.here ? '<span class="ofc-chip is-green">Here now</span>'
+                : '<button class="ofc-btn is-approve" type="button" data-receive="' + Number(visitor.id) + '">Receive</button>') + "</div></li>";
+        }).join("") || '<li class="ofc-empty">' + (state.insideQuery
+            ? "No one inside with this name. Ask them to go to the guard first." : "No one is inside right now.") + "</li>";
+    }
+
+    /** Receive, Free this time and Undo: one tap, then the lists are read again. */
+    async function insideAction(body, button) {
+        if (button) {
+            button.disabled = true;
+        }
+        const data = await postJson("inside_visits.php", body).catch(function () { return null; });
+        if (button) {
+            button.disabled = false;
+        }
+        if (data && data.success) {
+            closeSheets([byId("officeAppointmentDialog")]);
+            toast(data.message, "success", data.undo_id);
+        } else {
+            toast((data && data.message) || "Could not reach the server.", "error");
+        }
+        await loadOfficeData(true);
+    }
+
+    function sendOn(appointmentId) {
+        const row = findRow(appointmentId) || state.selectedAppointment;
+        if (!row) {
+            return;
+        }
+        window.SendOn.open({
+            id: Number(row.id),
+            name: row.visitor_full_name,
+            api: function (url, body) {
+                return (body === undefined ? fetchJson(url) : postJson(url, body)).catch(function () { return null; });
+            },
+            show: function (dialog) {
+                readySheet(dialog);
+                openSheet(dialog);
+            },
+            close: function (dialog) { closeSheet(dialog); },
+            done: function (answer) {
+                closeSheets([byId("officeAppointmentDialog")]);
+                toast(answer.message, "success", answer.undo_id);
+                loadOfficeData(true);
+            },
+        });
     }
 
     // ---------- Requests ----------
@@ -879,20 +1130,21 @@
         const word = start ? dayWord(start) : "No date";
         const when = (days === 0 || days === 1 ? '<b class="is-soon">' + esc(word) + "</b>" : "<b>" + esc(word) + "</b>") +
             " · " + esc(timeRange(row.scheduled_start_at, row.scheduled_end_at));
-        const stop = stopLabel(row);
+        const inside = Boolean(flowOf(row) && flowOf(row).inside);
+        const stop = inside ? "" : stopLabel(row);
         const meta = "Asked " + agoText(row.created_at) + (soon ? " · expires " + deadlineText(row.scheduled_end_at) : "");
         const people = peopleWith(row);
         return '<li class="ofc-rcard' + (soon ? " is-soon" : "") + '">' +
             '<button class="ofc-rmain" type="button" data-open-appointment="' + Number(row.id) + '">' +
-            '<span class="ofc-rtop"><strong>' + esc(row.visitor_full_name) + "</strong>" + ICON.chev + "</span>" +
+            '<span class="ofc-rtop"><strong>' + esc(row.visitor_full_name) + "</strong>" + (inside ? '<span class="ofc-chip is-green">Inside now</span>' : "") + ICON.chev + "</span>" +
             '<span class="ofc-rwhy">' + esc(purposeLine(row)) + "</span>" +
             '<span class="ofc-rwhen">' + ICON.clock + "<span>" + when + "</span></span>" +
             (people.length ? '<span class="ofc-rgroup">' + ICON.people + "<span>" + (people.length + 1) + " people: with " + esc(namesText(people)) + "</span></span>" : "") +
             (stop ? '<span class="ofc-rmulti">' + esc(stop) + "</span>" : "") +
-            '<span class="ofc-rmeta' + (soon ? " is-warn" : "") + '">' + esc(meta) + "</span></button>" +
-            '<div class="ofc-ractions">' +
+            '<span class="ofc-rmeta' + (soon ? " is-warn" : "") + '">' + esc(meta) + "</span></button>" + personLine(row) +
+            '<div class="ofc-ractions' + (isGate(row) ? " is-two" : "") + '">' +
             '<button class="ofc-btn is-decline" type="button" data-decline="' + Number(row.id) + '">Decline</button>' +
-            '<button class="ofc-btn" type="button" data-other-time="' + Number(row.id) + '">Other time</button>' +
+            (isGate(row) ? "" : '<button class="ofc-btn" type="button" data-other-time="' + Number(row.id) + '">Other time</button>') +
             '<button class="ofc-btn is-approve" type="button" data-approve="' + Number(row.id) + '">' + ICON.check + "Approve</button>" +
             "</div></li>";
     }
@@ -910,7 +1162,7 @@
             (offer ? '<span class="ofc-rmeta">You offered ' + esc(agoText(offer.sent_at)) +
                 (offer.response_deadline ? " · they can choose until " + esc(deadlineText(offer.response_deadline)) : "") + ":</span>" +
                 '<span class="ofc-offered">' + times + "</span>" : "") +
-            "</button></li>";
+            "</button>" + personLine(row) + "</li>";
     }
 
     function renderRequests() {
@@ -922,14 +1174,15 @@
             button.classList.toggle("is-active", active);
             button.setAttribute("aria-selected", String(active));
         });
-        const rows = (state.requestTab === "waiting" ? waiting : pending).filter(function (row) { return matches(row, state.requestQuery); });
+        renderPersonChips(state.requestTab === "waiting" ? waiting : pending);
+        const rows = (state.requestTab === "waiting" ? waiting : pending).filter(function (row) { return forPerson(row) && matches(row, state.requestQuery); });
         const list = byId("officeRequestList");
         if (!state.loaded) {
             list.innerHTML = '<li class="ofc-empty">Loading…</li>';
         } else if (rows.length) {
             list.innerHTML = rows.map(state.requestTab === "waiting" ? waitingCard : requestCard).join("");
         } else {
-            list.innerHTML = '<li class="ofc-empty">' + (state.requestQuery ? "No request matches your search."
+            list.innerHTML = '<li class="ofc-empty">' + (state.requestQuery ? "No request matches your search." : state.personFilter ? "No requests here."
                 : state.requestTab === "waiting" ? "No offers are waiting for a visitor." : "Every request has an answer.") + "</li>";
         }
         setText("officeRequestNote", state.requestTab === "waiting"
@@ -1049,9 +1302,11 @@
                 parts.push(banner("is-green", ICON.pin, "<b>At your office</b> " + esc(arrivalSentence(appointment))));
             } else if (atGate) {
                 parts.push(banner("is-blue", ICON.info, "Registered at the gate by Security at " + esc(clock(appointment.checked_in_at)) +
-                    ". No app, so their arrival isn't tracked."));
+                    ". No app: tap Receive when they are here."));
             } else if (!help) {
-                parts.push(banner("is-blue", ICON.info, "Checked in at the gate at " + esc(clock(appointment.checked_in_at)) + ". Not at your office yet."));
+                const flow = flowOf(appointment);
+                parts.push(banner("is-blue", ICON.info, flow && flow.paused ? "Out for now. They come back today with the same visit."
+                    : "Checked in at the gate at " + esc(clock(appointment.checked_in_at)) + ". Not at your office yet."));
             }
             break;
         case "completed":
@@ -1072,7 +1327,7 @@
             break;
         }
 
-        const start = parseServerDate(appointment.scheduled_start_at);
+        const start = parseServerDate(startOf(appointment));
         const days = start ? daysFromToday(start) : null;
         const near = days !== null && days >= -1 && days <= 1;
         const whenTitle = atGate ? "Walk-in, " + clock(start)
@@ -1089,6 +1344,7 @@
                 " · visit " + esc(data.visit.visit_code) + (others.length ? " · their other stops: " + esc(others.join(", ")) : "") + "</p>");
         }
 
+        parts.push(personLine(appointment));
         parts.push('<p class="ofc-label">Why</p><dl class="ofc-facts">' + fact("Purpose", appointment.purpose || "Not given") +
             fact("Concern", appointment.subject && appointment.subject !== appointment.purpose ? appointment.subject : "") + "</dl>");
         if (appointment.additional_details) {
@@ -1099,6 +1355,7 @@
             fact("Email", atGate ? "" : appointment.visitor_email) +
             fact("Visit type", atGate ? "Walk-in, registered at the gate" : appointment.visit_type === "walk_in" ? "Walk-in" : "Appointment") +
             fact("ID checked", appointment.id_type_shown || "") +
+            fact("Sent by", appointment.added_by === "guard" ? "The guard" : appointment.added_by_office || "") +
             fact(atGate ? "Registered" : "Asked", fullDate(appointment.created_at)) + "</dl>");
         if (appointment.visitor_email && !atGate) {
             parts.push('<a class="ofc-btn is-quiet ofc-mail" href="mailto:' + esc(encodeURI(appointment.visitor_email)) + '">' + ICON.mail + "Email the visitor</a>");
@@ -1153,22 +1410,28 @@
         showError("officeAppointmentError", "");
 
         // Pending: answer it. Approved (not a walk-in): the office can still move the time.
-        // A checked-in stop of a multi-stop visit: the office marks its meeting done.
+        // Inside: Receive them; once here, send them on or mark the meeting done.
         const isPending = appointment.status === "pending_approval";
-        const canMove = appointment.status === "approved" && appointment.visit_type !== "walk_in";
-        const canFinish = appointment.status === "checked_in" && Boolean(data.visit);
+        // A visitor without the app has nowhere to choose another time.
+        const canMove = appointment.status === "approved" && appointment.visit_type !== "walk_in" && !isGate(appointment);
+        const flow = flowOf(appointment);
+        const inside = appointment.status === "checked_in" && Boolean(flow && flow.inside);
+        const canFinish = inside && flow.state === "here";
+        const canReceive = inside && flow.state !== "here";
         const help = appointment.status === "checked_in" ? helpFor(appointment.id) : null;
         byId("openDeclineAppointmentBtn").hidden = !isPending;
         byId("approveOfficeAppointmentBtn").hidden = !isPending;
         const move = byId("openRescheduleAppointmentBtn");
-        move.hidden = !(isPending || canMove);
+        move.hidden = !((isPending && !isGate(appointment)) || canMove);
         move.textContent = canMove ? "Suggest another time" : "Other time";
         byId("completeOfficeStopBtn").hidden = !canFinish;
+        byId("sendOnOfficeBtn").hidden = !canFinish;
+        byId("receiveOfficeBtn").hidden = !canReceive;
         const going = byId("officeGoingBtn");
         going.hidden = !help;
         going.dataset.notificationId = help ? String(help.id) : "";
         const footer = byId("officeAppointmentActions");
-        const count = [isPending ? 3 : 0, canMove ? 1 : 0, canFinish ? 1 : 0, help ? 1 : 0].reduce(function (sum, value) { return sum + value; }, 0);
+        const count = [isPending ? (isGate(appointment) ? 2 : 3) : 0, canMove ? 1 : 0, canFinish ? 2 : 0, canReceive ? 1 : 0, help ? 1 : 0].reduce(function (sum, value) { return sum + value; }, 0);
         footer.hidden = count === 0;
         footer.dataset.count = String(count);
         const dialog = byId("officeAppointmentDialog");
@@ -1196,7 +1459,7 @@
                 throw new Error((data && data.message) || "Could not update the appointment.");
             }
             closeSheets([byId("officeAppointmentDialog"), byId("officeDeclineDialog")]);
-            toast(data.message || "Appointment updated.");
+            toast(data.message || "Appointment updated.", "success", data.undo_id);
             await loadOfficeData(true);
         } catch (error) {
             const declineOpen = byId("officeDeclineDialog").open;
@@ -1220,7 +1483,7 @@
         const when = dayWord(row.scheduled_start_at) + ", " + timeRange(row.scheduled_start_at, row.scheduled_end_at);
         if (await AppDialog.confirm({
             title: "Approve this appointment?",
-            message: row.visitor_full_name + ", " + when + ". This issues the visitor's QR pass.",
+            message: row.visitor_full_name + ", " + when + (flowOf(row) ? ". They are inside now, so it joins the same visit." : ". This issues the visitor's QR pass."),
             confirmLabel: "Approve",
         })) {
             processAppointment("approve", "");
@@ -1240,15 +1503,10 @@
         openSheet(byId("officeDeclineDialog"));
     }
 
-    async function meetingDone(appointmentId) {
+    /** Done at this office. The visit goes on; Undo is in the message. */
+    function meetingDone(appointmentId) {
         state.selectedAppointmentId = Number(appointmentId);
-        if (await AppDialog.confirm({
-            title: "Mark this meeting as done?",
-            message: "The visitor's campus visit continues until Security checks them out.",
-            confirmLabel: "Mark as done",
-        })) {
-            processAppointment("complete", "");
-        }
+        processAppointment("complete", "");
     }
 
     function updatePicked() {
@@ -2082,6 +2340,28 @@
             openAppointment(Number(openButton.dataset.openAppointment));
             return;
         }
+        const giveButton = target.closest("[data-give-visit]");
+        if (giveButton) {
+            const id = Number(giveButton.dataset.giveVisit);
+            const inDialog = Boolean(giveButton.closest("dialog"));
+            people.giveVisit(id, function () {
+                loadOfficeData(true);
+                if (inDialog) {
+                    openAppointment(id);
+                }
+            });
+            return;
+        }
+        const personChip = target.closest("[data-person-filter]");
+        if (personChip) {
+            state.personFilter = personChip.dataset.personFilter;
+            renderRequests();
+            return;
+        }
+        if (target.closest("#officeWhoIsIn")) {
+            people.click(event);
+            return;
+        }
         const approveButton = target.closest("[data-approve]");
         if (approveButton) {
             approve(Number(approveButton.dataset.approve));
@@ -2100,6 +2380,26 @@
         const doneButton = target.closest("[data-meeting-done]");
         if (doneButton) {
             meetingDone(Number(doneButton.dataset.meetingDone));
+            return;
+        }
+        const receiveButton = target.closest("[data-receive]");
+        if (receiveButton) {
+            insideAction({ action: "receive", id: Number(receiveButton.dataset.receive) }, receiveButton);
+            return;
+        }
+        const sendButton = target.closest("[data-send-on]");
+        if (sendButton) {
+            sendOn(Number(sendButton.dataset.sendOn));
+            return;
+        }
+        const freeButton = target.closest("[data-free-time]");
+        if (freeButton) {
+            insideAction({ action: "free", appointment_id: Number(freeButton.dataset.freeTime) }, freeButton);
+            return;
+        }
+        const undoButton = target.closest("[data-undo]");
+        if (undoButton) {
+            insideAction({ action: "undo", undo_id: Number(undoButton.dataset.undo) }, undoButton);
             return;
         }
         const goingButton = target.closest("[data-help-going]");
@@ -2157,6 +2457,10 @@
         state.requestQuery = event.target.value.trim();
         renderRequests();
     });
+    byId("officeInsideSearch").addEventListener("input", function (event) {
+        state.insideQuery = event.target.value.trim();
+        renderInside();
+    });
     byId("officeVisitSearch").addEventListener("input", function (event) {
         state.visitsQuery = event.target.value.trim();
         state.visitsShown = VISITS_PAGE;
@@ -2168,6 +2472,10 @@
     byId("openDeclineAppointmentBtn").addEventListener("click", function () { openDecline(state.selectedAppointmentId); });
     byId("openRescheduleAppointmentBtn").addEventListener("click", function () { openReschedule(state.selectedAppointmentId); });
     byId("completeOfficeStopBtn").addEventListener("click", function () { meetingDone(state.selectedAppointmentId); });
+    byId("sendOnOfficeBtn").addEventListener("click", function () { sendOn(state.selectedAppointmentId); });
+    byId("receiveOfficeBtn").addEventListener("click", function (event) {
+        insideAction({ action: "receive", id: state.selectedAppointmentId }, event.currentTarget);
+    });
     byId("officeGoingBtn").addEventListener("click", function (event) {
         someoneIsGoing(event.currentTarget.dataset.notificationId, event.currentTarget);
     });
@@ -2508,6 +2816,8 @@
             button.disabled = false;
         }
     });
+
+    byId("officeAddPersonBtn").addEventListener("click", function () { people.add(); });
 
     // Notifications
     function openNotifications() {

@@ -183,10 +183,14 @@ same([$state["state"], $state["label"], $state["until"]], ["break", "Flag ceremo
 $state = office_open_state_at(at("2026-11-02 12:30"), $open, [1 => [[480, 720], [780, 1020]]], [], []);
 same([$state["state"], $state["label"]], ["break", "Break"], "a gap without a saved name");
 
-// Walk-ins: blocked during a break or closed hours, unless the office opens within 30 minutes.
+// Walk-ins: possible during a break or a pause that ends today, and while the office opens within
+// the hour. Not when it stays closed longer (PEOPLE_AND_WALKINS.md).
 $monday = fn(string $time): DateTimeImmutable => at("2026-11-02 {$time}");
 $reason = office_walk_in_block_reason_for(office_open_state_at($monday("12:10"), $open, $windows, $breaks, []), "IT Department", $monday("12:10"));
-same($reason, "IT Department is closed for Lunch break until 1:00 PM. You can create a walk-in pass from 12:30 PM, or book an appointment for later.", "a walk-in at lunch");
+same($reason, null, "a walk-in at lunch");
+$lunch = office_open_state_at($monday("12:10"), $open, $windows, $breaks, []);
+same($lunch["opens_at"], "2026-11-02 13:00:00", "when a break ends");
+same(office_open_state_at($monday("10:00"), $open, $windows, $breaks, [])["opens_at"], null, "an open office has no opening time to wait for");
 same(office_walk_in_block_reason_for(office_open_state_at($monday("12:40"), $open, $windows, $breaks, []), "IT Department", $monday("12:40")), null, "a walk-in near the end of lunch");
 same(office_walk_in_block_reason_for(office_open_state_at($monday("07:45"), $open, $windows, $breaks, []), "IT Department", $monday("07:45")), null, "a walk-in just before opening");
 same(office_walk_in_block_reason_for(office_open_state_at($monday("10:00"), $open, $windows, $breaks, []), "IT Department", $monday("10:00")), null, "a walk-in while open");
@@ -202,8 +206,8 @@ same(
 );
 same(
     office_walk_in_block_reason_for(office_open_state_at($monday("10:30"), $open, $windows, $breaks, [$meeting]), "IT Department", $monday("10:30")),
-    "IT Department is unavailable until 11:00 AM: Staff meeting.",
-    "a walk-in during a posted meeting"
+    null,
+    "a walk-in during a posted meeting that ends today"
 );
 same(
     office_walk_in_block_reason_for(office_open_state_at($monday("12:40"), $open, [1 => [[480, 720], [780, 1020]]], [], []), "IT Department", $monday("12:40")),
@@ -212,7 +216,7 @@ same(
 );
 same(
     office_walk_in_block_reason_for(office_open_state_at($monday("12:10"), $open, [1 => [[480, 720], [780, 1020]]], [], []), "IT Department", $monday("12:10")),
-    "IT Department is closed for a break until 1:00 PM. You can create a walk-in pass from 12:30 PM, or book an appointment for later.",
+    null,
     "an unnamed break"
 );
 

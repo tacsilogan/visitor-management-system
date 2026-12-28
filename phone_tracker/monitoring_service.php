@@ -39,7 +39,7 @@ const MONITOR_TRAIL_MAX_POINTS = 4000;
  */
 function monitor_visitors(mysqli $conn, string $scope): array
 {
-    $entries = array_merge(monitor_single_entries($conn, $scope, 0), monitor_visit_entries($conn, $scope, 0));
+    $entries = array_merge($scope === "paused" ? [] : monitor_single_entries($conn, $scope, 0), monitor_visit_entries($conn, $scope, 0));
     usort($entries, function (array $a, array $b) use ($scope): int {
         $keyA = (string) ($scope === "finished" ? $a["completed_at"] : $a["checked_in_at"]);
         $keyB = (string) ($scope === "finished" ? $b["completed_at"] : $b["checked_in_at"]);
@@ -136,13 +136,15 @@ function monitor_visit_entries(mysqli $conn, string $scope, int $visitId): array
     }
     $checkoutColumn = presence_schema_ready($conn) ? "v.checkout_method" : "NULL AS checkout_method";
     $scopes = [
-        "active" => "v.status = 'checked_in'",
+        // Out for now (ONE_VISIT.md): the visit is kept, but nobody of it is inside.
+        "active" => "v.status = 'checked_in'" . (one_visit_ready($conn) ? " AND v.paused_at IS NULL" : ""),
+        "paused" => one_visit_ready($conn) ? "v.status = 'checked_in' AND v.paused_at IS NOT NULL" : "1 = 0",
         "finished" => "v.status = 'completed' AND v.checked_in_at IS NOT NULL AND v.completed_at >= CURDATE()",
         "one" => "v.id = ? AND v.checked_in_at IS NOT NULL",
     ];
     $stmt = $conn->prepare(
         "SELECT v.id, v.visit_code, v.status, v.tracking_appointment_id, v.checked_in_at, v.checked_in_by_user_id,
-                v.completed_at, v.completed_by_user_id, {$checkoutColumn}
+                v.completed_at, v.completed_by_user_id, {$checkoutColumn}" . (one_visit_ready($conn) ? ", v.paused_at" : ", NULL AS paused_at") . "
          FROM visits v
          WHERE {$scopes[$scope]}
          ORDER BY v.id DESC
@@ -177,7 +179,9 @@ function monitor_visit_entries(mysqli $conn, string $scope, int $visitId): array
             "status" => $row["status"] === "checked_in" ? "checked_in" : "completed",
             "visitor_full_name" => (string) $first["visitor_full_name"],
             "registration_id" => (string) $row["visit_code"],
-            "visit_type" => "multi_stop",
+            // One office, in a visit that can grow (ONE_VISIT.md): still a visit to one office.
+            "visit_type" => count($stops) > 1 ? "multi_stop" : (string) $first["visit_type"],
+            "paused_at" => $row["status"] === "checked_in" ? $row["paused_at"] : null,
             "purpose" => implode(", ", array_values(array_unique(array_filter(array_column($stops, "purpose"))))),
             "subject" => implode(", ", array_values(array_unique(array_filter(array_column($stops, "subject"))))),
             "office_label" => visit_route_label($stops),
@@ -198,9 +202,9 @@ function monitor_visit_entries(mysqli $conn, string $scope, int $visitId): array
             "completed_at" => $row["status"] === "checked_in" ? null : $row["completed_at"],
             "completed_by_user_id" => $row["completed_by_user_id"] !== null ? (int) $row["completed_by_user_id"] : null,
             "checkout_method" => $row["checkout_method"],
-            // Multi-office visits are booked in the app; the gate registers one office at a time.
-            "registration_source" => "app",
-            "id_type_shown" => "",
+            // A visitor registered at the gate can go on to more offices, and is still never tracked.
+            "registration_source" => (string) ($first["registration_source"] ?: "app"),
+            "id_type_shown" => $first["registration_source"] === "gate" ? (string) $first["id_type_shown"] : "",
             "checked_in_without_qr" => false,
         ];
     }
@@ -623,7 +627,27 @@ function gate_scan_on_campus(mysqli $conn, int $appointmentId, array $details, ?
             "message" => "Checked in " . gate_duration_text($since) . " ago. Scan this pass again when the visitor leaves to check them out.",
         ]);
     }
+    $entry = one_visit_ready($conn) ? visit_inside($conn, $appointmentId) : null;
+    $later = $entry ? visit_flow($entry["stops"], new DateTimeImmutable("now"))["later"] : null;
+    $laterInfo = $later ? [
+        "office_label" => appointment_office_label((string) $later["office_code"]),
+        "at" => (string) $later["scheduled_start_at"],
+        "waiting" => $later["status"] === "pending_approval" || $later["status"] === "reschedule_proposed",
+    ] : null;
+    if ($entry && $entry["paused_at"] !== null) {
+        return array_merge($details, [
+            "success" => true,
+            "action" => "welcome_back",
+            "appointment_id" => (int) $visitor["id"],
+            "checked_in_at" => $visitor["checked_in_at"],
+            "paused_at" => $entry["paused_at"],
+            "later" => $laterInfo,
+            "message" => "Out for now, and back. Look at the ID, then let them in. Nothing to fill in.",
+        ]);
+    }
     $checkout = gate_checkout_preview($visitor) + [
+        // "Out for now, keep the visit": there is an office to come back for today.
+        "later" => $laterInfo,
         // Everyone still with the visitor leaves with them (GROUP_VISITS.md).
         "people" => array_values(array_filter(
             visit_people_payloads(visit_people_list($conn, visit_people_pass_for_row($visitor))),

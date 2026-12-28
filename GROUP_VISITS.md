@@ -14,8 +14,9 @@ needs the app, and only the visitor's phone is tracked.
 
 ## People with a visitor
 
-**Booking (app 0.13.0).** Under the visitor type, "Anyone coming with you?" has **Add a
-person**: the full name as on their ID, and **18 or older** or **Under 18**. Up to 10 people
+**Booking.** On the last page of booking, "Coming with you: Just you" has **Add**: the full name as
+on their ID, and **18 or older** or **Under 18**. (Until app 0.16.0 this was "Anyone coming with you?"
+under the visitor type.) Up to 10 people
 (`VISIT_PEOPLE_MAX`). A name needs 2 to 150 characters with at least one letter; spaces are
 tidied the same way on the phone and on the server.
 
@@ -78,15 +79,18 @@ without the app; each adult needs an ID type there as well.
 
 ## Privacy
 
-- **Notice Version 6** (`terms-privacy-v6`, `TermsNotice.kt`). A visitor's pass covers the
+- **The notice** (`TermsNotice.kt`) covers the people since Version 6: a visitor's pass covers the
   people they add. They tell those people first that ISATU keeps their names. ISATU keeps each
   name and whether the person is 18 or older with the visit. The guard notes the type of each
-  ID, never its number. Only the visitor's phone shares a position. Everyone who signs in to
-  0.13.0 agrees again, with a "What changed" box at the top.
-- **When it takes effect.** On the day 0.13.0 is published on the website. Set
+  ID, never its number. Only the visitor's phone shares a position.
+- **Version 7** (`terms-privacy-v7`, app 0.17.0) adds what `PEOPLE_AND_WALKINS.md` and
+  `ONE_VISIT.md` brought: choosing a person, the walk-in limits and the phone they are counted on,
+  that every office sees who is inside, and that nothing is shared while out for now. Everyone who
+  signs in agrees again, with a "What changed" box at the top.
+- **When it takes effect.** On the day the app with it is published on the website. Set
   `TermsNotice.EFFECTIVE_DATE` to that day before building the release.
-- **The gate notice** (`gate-notice-2`, `GATE_NOTICE_TEXT`) now mentions the names of anyone
-  with the visitor and the type of ID each adult showed.
+- **The gate notice** (`gate-notice-3`, `GATE_NOTICE_TEXT`) mentions the names of anyone with the
+  visitor, the type of ID each adult showed, and that every office can see who is inside.
 - **Deleted after a year.** The people are deleted with their visit by
   `record_retention_service.php`; the database removes them with the visit's row. Their
   activity records are filed under the visit's appointment, so they go after a year as well.
@@ -179,4 +183,4 @@ works where PHP runs inside Apache, as in the Docker image and XAMPP. Anywhere e
   `TermsScreens.kt`, `AppViewModel.kt`, `Models.kt`, `VisitorApi.kt`, `VisitorRepository.kt`.
   Pictures of the new screens: `GroupScreenshots.kt` (`:app:updateDebugScreenshotTest`).
 - Tests: `tools/group_visits_test.php`, run by the GitHub "Server image" check, and
-  `TermsNoticeTest.kt` for Version 6.
+  `TermsNoticeTest.kt` for the notice.

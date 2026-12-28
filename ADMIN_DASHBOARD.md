@@ -36,7 +36,8 @@ waiting and the oldest, visits today, how long it takes to answer (working hours
 a **setup bar** of five steps (hours, staff, map pin, walking route, directions inside). Filters:
 setup not finished, no staff, requests waiting, archived. An office's sheet has Remind, Continue
 setup, Edit (name, where, about; archive), and for an archived office Make it active again or
-Delete (only if it was never used).
+Delete (only if it was never used). It also has **People to visit**: the names visitors can ask for in
+that office, the same list its Office Personnel keep (`PEOPLE_AND_WALKINS.md`).
 
 ## People
 
@@ -49,11 +50,12 @@ on, Remove. **Add person** asks for the role first; **Several at once** is below
 
 - **Activity:** the sign-in security numbers and locks, then everyone's activity by day, with
   filters by kind and by person, and Excel or CSV export of what is shown.
-- **Reports:** today, this week, this month or this quarter, each compared with the same stretch
-  before (`admin_report.php`): visits, average visit, requests answered in time, visitors who didn't
-  come; **What stands out** (plain sentences); visits per day with a table view; offices with their
-  answer times; why people visit; the busiest hours; **Walking routes** (below). Export: a report to
-  print or save as PDF, Excel, or CSV (`admin_analytics.php`, as before).
+- **Reports:** today, this week, this month, last month, this quarter or chosen dates, for all offices
+  or one, each compared with a stretch of the same length before (`admin_report.php`): visits, average
+  visit, requests answered in time, visitors who didn't come; **What stands out** (plain sentences);
+  visits per day with a table view; offices with their answer times; why people visit; the busiest
+  hours; the walking routes map; the latest visits. Every part has its own **Download** as a PDF, a
+  picture or Excel, and **Full report** puts them together (`REPORTS.md`).
 - **Campus map:** a setup checklist (boundary, gates, office pins, routes, directions inside) with
   a table per office, above the same map editor as before.
 - **Menu:** the features below, Account security, Refresh, **Reset visitor data** (moved here from
@@ -61,7 +63,8 @@ on, Remove. **Add person** asks for the role first; **Several at once** is below
 
 ## Walking routes
 
-Reports › **Walking routes** (`admin_route_analytics.php`, `route_walks_service.php`) shows where
+Reports › **Walking routes** (`admin_route_analytics.php`, `route_walks_service.php`), opened from the
+map on the Reports page, shows where
 tracked visitors really walked after the gate scan, for the chosen period and, if chosen, one
 office:
 
@@ -125,9 +128,8 @@ The map shows no names or times.
    that visitors can't book it and its waiting requests will expire, with **Add someone first**
    (`dialogs.js` now has a third button for this). The only active admin can't be turned off or
    removed (as the server already refused).
-8. **Printable report** (Reports › Export): one page with the numbers, what stands out, the chart,
-   the offices and the reasons, and Prepared by / Noted by lines. The browser's print window can
-   save it as a PDF.
+8. **Printable report.** Replaced on 2026-12-28 by a report for each part and the Full report, with the
+   Prepared by / Noted by lines when ticked (`REPORTS.md`).
 9. **Keyboard shortcuts on a laptop:** / search, N add a person, 1 to 6 the pages, Esc closes a
    panel, ? shows the list.
 

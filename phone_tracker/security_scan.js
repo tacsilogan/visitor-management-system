@@ -102,6 +102,9 @@
     const gatePassNote = document.getElementById("gatePassNote");
     const gatePassCheckoutBtn = document.getElementById("gatePassCheckoutBtn");
     const gatePassCheckoutNote = document.getElementById("gatePassCheckoutNote");
+    // "Out for now, keep the visit", when an office is left for later today (ONE_VISIT.md).
+    const keepVisitBtn = document.getElementById("keepVisitBtn");
+    const gatePassKeepBtn = document.getElementById("gatePassKeepBtn");
     const GATE_KEY = "isatu.scanGate";
 
     let scanner = null;
@@ -175,6 +178,11 @@
         pendingCheckout = null;
         pendingGatePass = null;
         gatePassPanel.hidden = true;
+        gatePassKeepBtn.hidden = true;
+        gatePassCheckoutBtn.textContent = "Check out instead";
+        keepVisitBtn.hidden = true;
+        confirmCheckoutBtn.classList.remove("is-second");
+        confirmCheckoutBtn.querySelector("span").textContent = "Check out visitor";
         gatePassWarning.hidden = true;
         checkoutPanel.hidden = true;
         checkoutStay.hidden = true;
@@ -195,6 +203,9 @@
         const time = function (date) {
             return new Intl.DateTimeFormat("en-PH", { hour: "numeric", minute: "2-digit" }).format(date);
         };
+        if (data.walk_in_time) {
+            return ["Walk-in", data.walk_in_time.line];
+        }
         if (data.visit_type === "walk_in" && end && !Number.isNaN(end.getTime())) {
             return ["Walk-in", "Pass until " + time(end)];
         }
@@ -526,7 +537,19 @@
                 scanDoneList.innerHTML = window.IdCheck.doneListHtml(name, holderType, answer.holder.no_id_reason, data.people || []);
             }
         }
-        updateResultDetails(data);
+        // Their time at the office, and the bookings that joined this visit: no other scan for those.
+        const notes = [];
+        if (!alreadyCheckedIn && data.walk_in_time) {
+            notes.push(["Time", data.walk_in_time.line]);
+        }
+        if (!alreadyCheckedIn && (data.joined || []).length) {
+            notes.push(["Also today", data.joined.join("; ") + ". No other scan needed."]);
+        }
+        if (notes.length) {
+            scanDoneList.appendChild(factsList(notes));
+        }
+        // A walk-in's pass runs for hours; the time that counts is the one above.
+        updateResultDetails(data.walk_in_time ? Object.assign({}, data, { scheduled_start_at: null, qr_valid_from: null, qr_valid_until: null }) : data);
         openOverrideBtn.hidden = true;
         scanNextBtn.textContent = "Scan next visitor";
         scanNextBtn.hidden = false;
@@ -554,7 +577,7 @@
             office_label: info.office_label || data.office_label,
             qr_valid_from: null,
             qr_valid_until: null,
-        }));
+        }, info.later ? { scheduled_start_at: null } : {}));
         if (Number(info.minutes_past_slot) > 0) {
             checkoutStay.textContent = "Stayed " + formatDuration(info.minutes_past_slot * 60) + " past their booked slot.";
             checkoutStay.hidden = false;
@@ -565,13 +588,22 @@
             checkoutWarnings.appendChild(item);
         });
         checkoutWarnings.hidden = !(info.warnings && info.warnings.length);
-        pendingCheckout = { token: lastSentToken, name: name };
+        const later = info.later;
+        if (later) {
+            scanResultLabel.textContent = "Still has a visit today";
+            scanResultTitle.textContent = name + " still has a " + clockTime(later.at) + " visit";
+            scanResultText.textContent = later.office_label + (later.waiting ? ", waiting for their answer" : "") + ". Coming back for it?";
+            keepVisitBtn.hidden = false;
+            confirmCheckoutBtn.classList.add("is-second");
+            confirmCheckoutBtn.querySelector("span").textContent = "Going home, check out";
+        }
+        pendingCheckout = { token: lastSentToken, name: name, appointmentId: Number(info.appointment_id || data.appointment_id), later: later };
         checkoutPanel.hidden = false;
         openOverrideBtn.hidden = true;
         scanNextBtn.textContent = "Not now";
         scanNextBtn.hidden = false;
         revealScanResult();
-        window.setTimeout(function () { confirmCheckoutBtn.focus({ preventScroll: true }); }, 60);
+        window.setTimeout(function () { (later ? keepVisitBtn : confirmCheckoutBtn).focus({ preventScroll: true }); }, 60);
     }
 
     function showCheckedOutResult(data) {
@@ -605,8 +637,12 @@
         return date && !Number.isNaN(date.getTime()) ? formatDuration((Date.now() - date.getTime()) / 1000) + " ago" : "";
     }
 
-    /** A list of facts under the card's text, as on the ID check. */
+    /** Facts under the card's text, as on the ID check. */
     function gatePassFacts(rows) {
+        scanDoneList.replaceChildren(factsList(rows));
+    }
+
+    function factsList(rows) {
         const list = document.createElement("dl");
         list.className = "security-gatepass-facts";
         rows.filter(function (row) { return row[1]; }).forEach(function (row) {
@@ -618,7 +654,72 @@
             wrap.append(term, value);
             list.appendChild(wrap);
         });
-        scanDoneList.replaceChildren(list);
+        return list;
+    }
+
+    /** Out for now, and back for a later office today: the same visit goes on (ONE_VISIT.md). */
+    function showWelcomeBackResult(data) {
+        hideCheckout();
+        const name = data.visitor_full_name || "Visitor";
+        scanResult.className = "security-scan-result is-pass";
+        scanResultLabel.textContent = "Welcome back";
+        scanResultTitle.textContent = "Let " + name + " in";
+        scanResultText.textContent = "Look at the ID, then let them in. Nothing to fill in.";
+        scanResultDetails.hidden = true;
+        gatePassFacts([
+            ["Back for", data.later ? clockTime(data.later.at) + ", " + data.later.office_label : ""],
+            ["Out since", clockTime(data.paused_at)],
+            ["First came in", clockTime(data.checked_in_at)],
+        ]);
+        confirmGatePassBtn.querySelector("span").textContent = "Let in";
+        gatePassNote.textContent = "";
+        gatePassCheckoutNote.textContent = "";
+        gatePassCheckoutBtn.hidden = true;
+        pendingGatePass = { kind: "welcome_back", appointmentId: Number(data.appointment_id), name: name };
+        gatePassPanel.hidden = false;
+        openOverrideBtn.hidden = true;
+        scanNextBtn.textContent = "Not now";
+        scanNextBtn.hidden = false;
+        revealScanResult();
+        window.setTimeout(function () { confirmGatePassBtn.focus({ preventScroll: true }); }, 60);
+    }
+
+    /** Let in after "Out for now", or "Out for now" itself: the same as on the Visitors page. */
+    function insideAction(action, appointmentId, button, label, title) {
+        button.disabled = true;
+        fetch("inside_visits.php", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: action, id: appointmentId, gate: currentGate() }),
+        })
+            .then(function (response) {
+                return response.json().catch(function () {
+                    throw new Error("The scan service returned an invalid response. Please try again.");
+                });
+            })
+            .then(function (data) {
+                if (!data || !data.success) {
+                    showErrorResult((data && data.message) || "Could not note this at the gate.", null);
+                    return;
+                }
+                hideCheckout();
+                scanResult.className = "security-scan-result is-success";
+                scanResultLabel.textContent = label;
+                scanResultTitle.textContent = title;
+                scanResultText.textContent = data.message;
+                scanResultDetails.hidden = true;
+                openOverrideBtn.hidden = true;
+                scanNextBtn.textContent = "Scan next visitor";
+                scanNextBtn.hidden = false;
+                revealScanResult();
+            })
+            .catch(function (error) {
+                showErrorResult(error.message || "Could not reach the server. Please try again.", null);
+            })
+            .finally(function () {
+                button.disabled = false;
+            });
     }
 
     /**
@@ -679,7 +780,13 @@
         }).map(function (stop) { return stop.office_label; });
         gatePassCheckoutNote.textContent = "Only if they're leaving for good."
             + (cancelled.length ? " " + window.IdCheck.listNames(cancelled) + (cancelled.length === 1 ? " is" : " are") + " cancelled and told." : "");
-        pendingGatePass = { token: lastSentToken, kind: pass.kind, gate: pass.gate, name: name, data: data };
+        const later = through && (data.checkout || {}).later;
+        gatePassKeepBtn.hidden = !later;
+        gatePassCheckoutBtn.hidden = false;
+        pendingGatePass = {
+            token: lastSentToken, kind: pass.kind, gate: pass.gate, name: name, data: data,
+            appointmentId: Number((data.checkout || {}).appointment_id || data.appointment_id),
+        };
         gatePassPanel.hidden = false;
         openOverrideBtn.hidden = true;
         scanNextBtn.textContent = "Not now";
@@ -693,6 +800,10 @@
             return;
         }
         const pass = pendingGatePass;
+        if (pass.kind === "welcome_back") {
+            insideAction("let_in", pass.appointmentId, confirmGatePassBtn, "Let in", pass.name + " let in");
+            return;
+        }
         confirmGatePassBtn.disabled = true;
         fetch("scan_gate_pass.php", {
             method: "POST",
@@ -751,6 +862,7 @@
             return;
         }
         const checkout = pendingCheckout;
+        const label = confirmCheckoutBtn.querySelector("span").textContent;
         confirmCheckoutBtn.disabled = true;
         confirmCheckoutBtn.querySelector("span").textContent = "Checking out…";
         fetch("scan_checkout.php", {
@@ -776,7 +888,9 @@
             })
             .finally(function () {
                 confirmCheckoutBtn.disabled = false;
-                confirmCheckoutBtn.querySelector("span").textContent = "Check out visitor";
+                if (confirmCheckoutBtn.querySelector("span").textContent === "Checking out…") {
+                    confirmCheckoutBtn.querySelector("span").textContent = label;
+                }
             });
     }
 
@@ -873,6 +987,10 @@
                 pauseScanner();
                 if (data.action === "checkout_ready") {
                     showCheckoutResult(data);
+                    return;
+                }
+                if (data.action === "welcome_back") {
+                    showWelcomeBackResult(data);
                     return;
                 }
                 if (data.action === "pass_ready") {
@@ -1278,6 +1396,16 @@
     scanNextBtn.addEventListener("click", prepareNextScan);
     confirmCheckoutBtn.addEventListener("click", confirmCheckout);
     confirmGatePassBtn.addEventListener("click", confirmGatePass);
+    keepVisitBtn.addEventListener("click", function () {
+        if (pendingCheckout) {
+            insideAction("out_for_now", pendingCheckout.appointmentId, keepVisitBtn, "Out for now", pendingCheckout.name + " is out for now");
+        }
+    });
+    gatePassKeepBtn.addEventListener("click", function () {
+        if (pendingGatePass) {
+            insideAction("out_for_now", pendingGatePass.appointmentId, gatePassKeepBtn, "Out for now", pendingGatePass.name + " is out for now");
+        }
+    });
     // Leaving for good after all: the usual check-out, at this gate.
     gatePassCheckoutBtn.addEventListener("click", function () {
         if (pendingGatePass) {
@@ -1348,14 +1476,15 @@
     // A visitor with no pass at all: no app, an iPhone, or no tracking wanted (GATE_REGISTRATION.md).
     document.getElementById("gateRegisterBtn").addEventListener("click", function () {
         GateRegister.open({
-            onRegistered: function (visit) {
+            gate: currentGate(),
+            onRegistered: function (visit, message) {
                 const others = Number(visit.people_count) || 0;
                 AppDialog.alert({
                     eyebrow: "Registered at the gate",
                     title: visit.visitor_full_name + (others ? " and " + others + (others === 1 ? " other are" : " others are") : " is") + " checked in",
-                    message: "Office: " + visit.office_label + ". This visit is not tracked."
+                    message: message
                         + "\n\nGive the visitor this reference: " + visit.registration_code
-                        + "\n\nWhen they leave, end their visit on the Security dashboard.",
+                        + "\n\nWhen they leave, find their name on the Visitors page.",
                     confirmLabel: "Done",
                 });
             },

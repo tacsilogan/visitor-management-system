@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . "/_bootstrap.php";
-require_once __DIR__ . "/_appointments.php";
+require_once __DIR__ . "/_booking.php";
 
 api_require_method("GET", "POST");
 $user = api_require_visitor();
@@ -13,9 +13,12 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     api_rate_limit($conn, "appointment_create", (string) $visitorUserId, 20, 3600);
     try {
         $appointment = mobile_create_appointment($conn, $user, $input);
-        $message = ($appointment["visit_type"] ?? "appointment") === "walk_in"
-            ? "Walk-in visitor pass created"
-            : "Appointment request submitted";
+        $isWalkIn = ($appointment["visit_type"] ?? "appointment") === "walk_in";
+        $message = match (true) {
+            $isWalkIn && $appointment["status"] === "checked_in" => "Added to your visit",
+            $isWalkIn => "Walk-in visitor pass created",
+            default => "Appointment request submitted",
+        };
         api_success(["appointment" => $appointment], 201, $message);
     } catch (InvalidArgumentException $error) {
         $errors = json_decode($error->getMessage(), true);
@@ -50,7 +53,7 @@ if ($beforeId > 0) {
     $types .= "i";
     $params[] = $beforeId;
 }
-$visitColumns = visit_appointment_columns($conn);
+$visitColumns = visit_appointment_columns($conn) . visit_extra_columns($conn);
 $sql =
     "SELECT id, registration_code, public_token, office_code, visitor_full_name, visitor_email,
             contact_number, device_name, visit_type, purpose, destination, subject, additional_details,
@@ -75,5 +78,7 @@ if ($hasMore) {
 $nextBeforeId = $hasMore && $items ? (int) end($items)["id"] : null;
 api_success([
     "appointments" => $items,
+    // The visit on campus now, on the first page only (ONE_VISIT.md).
+    "running_visit" => $beforeId === 0 ? mobile_running_visit($conn, $visitorUserId, new DateTimeImmutable("now")) : null,
     "pagination" => ["has_more" => $hasMore, "next_before_id" => $nextBeforeId],
 ]);

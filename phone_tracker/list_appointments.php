@@ -8,6 +8,8 @@ require_once __DIR__ . "/appointment_maintenance.php";
 require_once __DIR__ . "/arrival_service.php";
 require_once __DIR__ . "/gate_service.php";
 require_once __DIR__ . "/visit_people_service.php";
+require_once __DIR__ . "/office_people_service.php";
+require_once __DIR__ . "/one_visit_service.php";
 
 require_permission_json("appointments.list");
 refresh_appointment_time_states($conn);
@@ -20,6 +22,15 @@ if (arrival_schema_ready($conn)) {
 }
 if (gate_schema_ready($conn)) {
     $visitColumns .= ", a.registration_source";
+}
+// Who each visit is for, and the time a walk-in has (PEOPLE_AND_WALKINS.md).
+$visitColumns .= office_people_columns($conn, "a");
+if (office_walk_in_times_ready($conn)) {
+    $visitColumns .= ", a.time_start_at, a.time_end_at, a.time_kept_until, a.time_lost_at, a.time_after_scan";
+}
+// More offices in one visit (ONE_VISIT.md): who added this one, and how it ended.
+if (one_visit_ready($conn)) {
+    $visitColumns .= ", a.added_by, a.added_by_office, a.done_how";
 }
 $checkoutColumn = $conn->query("SHOW COLUMNS FROM appointments LIKE 'checkout_method'");
 if ($checkoutColumn && $checkoutColumn->num_rows > 0) {
@@ -81,12 +92,20 @@ $result = $stmt->get_result();
 $rows = [];
 $map = appointment_office_map();
 while ($row = $result->fetch_assoc()) {
+    // A walk-in that gets its time at the gate (PEOPLE_AND_WALKINS.md): the office hears of it then.
+    if ($isOfficeUser && $row["status"] === "approved" && !empty($row["time_after_scan"])) {
+        continue;
+    }
     $code = (string) $row["office_code"];
     $row["id"] = (int) $row["id"];
     $row["office_label"] = $map[$code] ?? $code;
     $row["visit_id"] = $row["visit_id"] !== null ? (int) $row["visit_id"] : null;
     $row["stop_number"] = $row["stop_number"] !== null ? (int) $row["stop_number"] : null;
     $row["visit_stop_count"] = $row["visit_stop_count"] !== null ? (int) $row["visit_stop_count"] : null;
+    $row["person"] = office_person_for_row($row);
+    $row["done_note"] = visit_done_note($row["done_how"] ?? null);
+    $row["added_by_office"] = !empty($row["added_by_office"]) ? walk_in_the_office((string) $row["added_by_office"]) : null;
+    unset($row["person_id"], $row["person_name"], $row["person_before"]);
     $rows[] = $row;
 }
 $stmt->close();
@@ -125,11 +144,27 @@ if ($isOfficeUser) {
         }
     }
 }
+// Where today's visitors are in their visit: at the office, on the way, or coming back later.
+if ($isOfficeUser) {
+    $flows = visit_office_flows($conn, $rows, new DateTimeImmutable("now"));
+    foreach ($rows as $index => $row) {
+        $rows[$index]["flow"] = $flows[$row["id"]] ?? null;
+    }
+}
 // The people coming with each visitor (GROUP_VISITS.md).
 $peopleByAppointment = visit_people_for_rows($conn, $rows);
 foreach ($rows as $index => $row) {
     $rows[$index]["people"] = visit_people_payloads($peopleByAppointment[$row["id"]] ?? []);
 }
+// The office's own people: the filter on Requests and "Who is in" on Today.
+$officePeople = [];
+if ($isOfficeUser) {
+    $now = new DateTimeImmutable("now");
+    $officePeople = array_map(
+        fn (array $person): array => office_person_staff_payload($person, $now),
+        office_people_list($conn, $officeCode)
+    );
+}
 $conn->close();
 
-echo json_encode(["success" => true, "data" => $rows]);
+echo json_encode(["success" => true, "data" => $rows, "office_people" => $officePeople]);

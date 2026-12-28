@@ -3,6 +3,7 @@ header("Content-Type: application/json; charset=utf-8");
 require_once __DIR__ . "/session_bootstrap.php";
 require_once __DIR__ . "/db.php";
 require_once __DIR__ . "/monitoring_service.php";
+require_once __DIR__ . "/one_visit_service.php";
 
 // Security confirmed a Let through or Let in offered by a later scan of a visitor pass
 // (scan_appointment.php, GATE_TYPES.md): the visitor is going on to a stop at the other site.
@@ -56,23 +57,13 @@ if (!$visitor || $visitor["status"] !== "checked_in") {
     exit;
 }
 
-// Decided again here, so a card left open while things changed can't note the wrong thing.
-$decision = gate_pass_decide($conn, $gate, $visitor);
-if ($decision === null || $decision["kind"] !== $kind) {
+$visitId = $visitor["visit_id"] ? (int) $visitor["visit_id"] : null;
+$decision = visit_pass_gate($conn, (int) $visitor["id"], $visitId, $kind, $gate, (int) $_SESSION["user_id"]);
+if ($decision === null) {
     $conn->close();
     echo json_encode(["success" => false, "message" => "Their visit changed since the scan. Scan the pass again."]);
     exit;
 }
-
-$userId = (int) $_SESSION["user_id"];
-$visitId = $visitor["visit_id"] ? (int) $visitor["visit_id"] : null;
-gate_pass_record($conn, (int) $visitor["id"], $visitId, $kind, $gate, $userId);
-auth_audit($conn, $userId, $kind === "let_in" ? "gate.let_in" : "gate.let_through", $visitId ? "visit" : "appointment",
-    (string) ($visitId ?: $visitor["id"]), [
-        "gate" => $gate["name"],
-        "site" => $gate["site"],
-        "next_office_code" => $decision["next_stop"]["office_code"],
-    ]);
 $conn->close();
 
 echo json_encode([

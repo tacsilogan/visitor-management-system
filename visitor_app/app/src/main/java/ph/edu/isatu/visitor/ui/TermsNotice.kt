@@ -8,8 +8,11 @@ package ph.edu.isatu.visitor.ui
  * pass valid from 30 minutes before the visit, location sent every 15 seconds
  * (location_upload_interval_seconds), location kept 90 days (location_retention_days), 25 m
  * margin at the campus boundary and about 5 minutes outside to end a visit (presence_service.php),
- * sign-in attempts kept 90 days (AUTH_ATTEMPT_RETENTION_DAYS), and visits, activity records and
- * unused accounts kept 1 year (record_retention_service.php).
+ * a walk-in's time kept 15 minutes, and walk-in off for 7 days after 3 that weren't used in 7 days
+ * (walk_in_service.php), what every office sees of who is inside (visit_inside_for_office(),
+ * one_visit_service.php), sign-in attempts kept 90 days (AUTH_ATTEMPT_RETENTION_DAYS), and visits,
+ * activity records and unused accounts kept 1 year and a walk-in's phone 7 days
+ * (record_retention_service.php).
  *
  * In the text, **this** is bold, and [[this]] is a blank waiting for ISATU's answer, which shows
  * highlighted so nobody takes it for the approved wording.
@@ -22,20 +25,20 @@ object TermsNotice {
     const val AGE_PART = "I am 18 or older, or my parent or guardian agrees for me."
 
     /**
-     * When Version 6 takes effect: the day app 0.13.0 is published on the website (the user's
-     * choice, GROUP_VISITS.md). Set it to that day when building the release.
+     * When Version 7 takes effect: the day app 0.17.0 is published on the website (ONE_VISIT.md).
+     * Set it to that day when building the release.
      */
-    const val EFFECTIVE_DATE = "November 27, 2026"
+    const val EFFECTIVE_DATE = "January 4, 2027"
 
     /** "What changed" on the agree-again screen: each change, and the part of the notice it is in. */
     val WHAT_CHANGED: List<Pair<String, String>> = listOf(
-        "Your pass covers the people you add when you book. Adults with you show a valid ID too." to "Your pass",
-        "We keep their names, and whether each is 18 or older, with your visit. Tell them before you add them." to "People with you · What we collect",
-        "The guard notes the type of each ID, never its number. Only your phone is tracked." to "What we collect · Your location",
+        "One pass covers every office you visit that day. You, an office, or a guard can add one while you're inside." to "Your pass · Your visit",
+        "Every office can see who is on campus: your name, visit number, time in, and how many are with you." to "Who can see it",
+        "A walk-in keeps a time for 15 minutes. After 3 unused ones in 7 days, walk-in is off for a week." to "Walk-ins",
     )
 
     val BLOCKS: List<NoticeBlock> = listOf(
-        NoticeBlock.Fine("ISATU Visits app. Version 6, effective $EFFECTIVE_DATE."),
+        NoticeBlock.Fine("ISATU Visits app. Version 7, effective $EFFECTIVE_DATE."),
         NoticeBlock.Summary(
             "In short",
             listOf(
@@ -56,7 +59,8 @@ object TermsNotice {
         NoticeBlock.Paragraph(
             "Your pass is for you and the people you add to your visit. Show it to the guard with a valid ID; " +
                 "each adult with you shows one too, and the guard checks that the names match. It works from " +
-                "30 minutes before your visit until the visit's scheduled end.",
+                "30 minutes before your visit until the visit's scheduled end. One scan covers every office you " +
+                "visit that day.",
         ),
         NoticeBlock.Heading("People with you"),
         NoticeBlock.Paragraph(
@@ -66,9 +70,15 @@ object TermsNotice {
         NoticeBlock.Heading("Your visit"),
         NoticeBlock.Paragraph(
             "An appointment needs the approval of the office you are visiting, which may decline it or " +
-                "suggest another time. A walk-in depends on the office accepting visitors at that time. On " +
-                "campus, follow university rules and the instructions of guards and staff, and have your pass " +
-                "scanned at the gate when you leave.",
+                "suggest another time. While you are inside, you, an office, or a guard can add another office " +
+                "to the same visit. Follow university rules and the instructions of guards and staff, and have " +
+                "your pass scanned at the gate when you leave.",
+        ),
+        NoticeBlock.Heading("Walk-ins"),
+        NoticeBlock.Paragraph(
+            "A walk-in keeps a free time of the office for 15 minutes, until a guard scans your pass. After " +
+                "that, or when the office is full, you may have to wait. If 3 of your walk-ins in 7 days are " +
+                "never used, walk-in is off for 7 days. You can still book.",
         ),
         NoticeBlock.Heading("Directions"),
         NoticeBlock.Paragraph(
@@ -97,10 +107,10 @@ object TermsNotice {
                 "scrambled form that nobody can read.",
         ),
         NoticeBlock.Point(
-            "**Visits:** the office, date and time, purpose, subject, and any details you add; the names of the " +
-                "people with you, and whether each is 18 or older; the type of ID you and each adult with you show " +
-                "the guard (never its number); your check-in and check-out times; and when you say you have " +
-                "arrived or need help.",
+            "**Visits:** the offices, the person you want to see, date and time, purpose, subject, and any details " +
+                "you or an office add; the names of the people with you, and whether each is 18 or older; the type " +
+                "of ID you and each adult with you show the guard (never its number); the gates you pass and when; " +
+                "and when you arrive at an office, finish there, or ask for help.",
         ),
         NoticeBlock.Point("**Location:** see the next section."),
         NoticeBlock.Point(
@@ -117,12 +127,14 @@ object TermsNotice {
         ),
         NoticeBlock.Point(
             "It stops when your visit ends: when you are checked out at the gate, when you have left campus, " +
-                "or at the end of the day.",
+                "or at the end of the day. If you go out and come back for a later office, nothing is shared " +
+                "in between.",
         ),
         NoticeBlock.Point(
             "Outside the campus boundary, your position isn't saved or shown. We only note the time you " +
-                "stepped out, and if you stay out for about 5 minutes, your visit ends. Positions within " +
-                "25 meters of the boundary count as inside, because GPS can drift.",
+                "stepped out, and if you stay out for about 5 minutes, your visit ends, or waits for you if you " +
+                "have an office later that day. Positions within 25 meters of the boundary count as inside, " +
+                "because GPS can drift.",
         ),
         NoticeBlock.Point("The moment-to-moment position that guides you on the map stays on your phone."),
         NoticeBlock.Point("Only your own phone shares its position. The people with you are not tracked."),
@@ -134,6 +146,7 @@ object TermsNotice {
         NoticeBlock.Point("To guide you on campus and tell the office when you arrive or need help."),
         NoticeBlock.Point("To keep the campus safe: guards can see where visitors are and how long they have stayed."),
         NoticeBlock.Point("To send you visit updates as notifications, and codes by email for signing up and for a new password."),
+        NoticeBlock.Point("To keep office times open for everyone: we count unused walk-ins, by account and by phone."),
         NoticeBlock.Point("To keep records, prepare visitor reports, and look into misuse."),
 
         NoticeBlock.Heading("Who can see it"),
@@ -142,13 +155,18 @@ object TermsNotice {
                 "names of the people with you), and when you arrive or ask for help. Offices can't see your " +
                 "position on a map.",
         ),
-
+        NoticeBlock.Point(
+            "**Every office, while you are on campus:** your name, visit number, the time you came in, and how " +
+                "many people are with you, so any office can receive you. Not your contact details, and not " +
+                "where you are.",
+        ),
         NoticeBlock.Point(
             "**Guards:** your name, contact details, visit details, your position on campus, and the path you walked.",
         ),
         NoticeBlock.Point(
             "**Administrators:** your account, your visit records, activity records, and reports they can " +
-                "download. They can't see your position on a map.",
+                "download, which can list visits by name. They can't see your position on a map. The reports " +
+                "show the paths visitors walked, without names.",
         ),
         NoticeBlock.Paragraph("Apart from the services below, we share your information only when the law requires it."),
         NoticeBlock.Heading("Services that help run the app"),
@@ -162,6 +180,7 @@ object TermsNotice {
         NoticeBlock.Heading("How long we keep it"),
         NoticeBlock.Point("**Location positions:** 90 days, then deleted automatically."),
         NoticeBlock.Point("**Sign-in attempts:** 90 days."),
+        NoticeBlock.Point("**Which phone made a walk-in:** 7 days."),
         NoticeBlock.Point(
             "**Visits (with the names of the people with you), consent records, and activity records:** 1 year " +
                 "after the visit or activity, then deleted automatically.",

@@ -1,526 +1,638 @@
 package ph.edu.isatu.visitor.ui
 
-import androidx.compose.foundation.BorderStroke
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SelectableDates
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ph.edu.isatu.visitor.data.AvailabilitySlotDto
-import ph.edu.isatu.visitor.data.PersonRequest
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import ph.edu.isatu.visitor.data.BookingDayDto
+import ph.edu.isatu.visitor.data.BookingOptionsData
+import ph.edu.isatu.visitor.data.DayTimeDto
+import ph.edu.isatu.visitor.data.OfficeDto
+import ph.edu.isatu.visitor.data.PersonDto
 
-private val visitPurposes = listOf(
-    "Academic Concern",
-    "Office Transaction",
-    "Technical Support",
-    "Document Request",
-    "Official Business",
-    "Other",
+/** What the steps can ask for. The screen itself changes nothing. */
+class BookingActions(
+    val answer: ((BookingDraft) -> BookingDraft) -> Unit = {},
+    val goTo: ((BookingDraft) -> BookingDraft) -> Unit = {},
+    val next: () -> Unit = {},
+    val back: () -> Unit = {},
+    val leave: () -> Unit = {},
+    val retry: () -> Unit = {},
+    /** "Add an office" to the visit on campus, in place of a new booking. */
+    val addToVisit: (() -> Unit)? = null,
 )
 
-/**
- * [onAddPerson] opens "Add a person" over the whole screen (MainShell draws the sheet) and hands
- * the person to the given function, which puts them on this form's list.
- */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Book a visit, one question at a time. What was answered stays when the visitor leaves. */
 @Composable
-fun BookingScreen(state: VisitorUiState, viewModel: AppViewModel, onAddPerson: ((PersonRequest) -> Unit) -> Unit = {}) {
-    var visitType by remember { mutableStateOf("walk_in") }
-    // The people coming with the visitor (GROUP_VISITS.md), for one office or several.
-    val people = remember { mutableStateListOf<PersonRequest>() }
-    var officeCode by remember { mutableStateOf("") }
-    var date by remember { mutableStateOf("") }
-    var selectedSlot by remember { mutableStateOf<AvailabilitySlotDto?>(null) }
-    var purpose by remember { mutableStateOf("") }
-    var subject by remember { mutableStateOf("") }
-    var details by remember { mutableStateOf("") }
-    var showDatePicker by remember { mutableStateOf(false) }
-    val multiStop = remember { MultiStopDraft() }
-    var multipleOffices by remember { mutableStateOf(false) }
-
-    // Rebooking: keep the request's details, so only a new time or office is left to choose.
-    LaunchedEffect(state.bookingPrefill) {
-        state.bookingPrefill?.let { prefill ->
-            visitType = prefill.visitType
-            multipleOffices = false
-            officeCode = prefill.officeCode
-            purpose = prefill.purpose
-            subject = prefill.subject
-            details = prefill.details
-            date = ""
-            viewModel.consumeBookingPrefill()
+fun BookingScreen(state: VisitorUiState, flow: BookingFlow, onAddToVisit: () -> Unit) {
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000)
+            flow.refresh()
         }
     }
+    BookingSteps(
+        booking = state.booking,
+        facts = state.bookingFacts(),
+        actions = BookingActions(
+            flow::answer, flow::goTo, flow::next, flow::back, flow::close, flow::retry,
+            addToVisit = if (state.runningVisit?.canAdd == true) onAddToVisit else null,
+        ),
+    )
+}
 
-    LaunchedEffect(visitType, officeCode, date) {
-        selectedSlot = null
-        viewModel.clearAvailability()
-        if (visitType == "appointment" && officeCode.isNotBlank() && date.isNotBlank()) {
-            viewModel.loadAvailability(officeCode, date)
-        }
-    }
-
-    LaunchedEffect(date) { multiStop.clearSlots() }
-    val multiStopOffices = multiStop.stops.map { it.officeCode }
-    LaunchedEffect(visitType, multipleOffices, date, multiStopOffices) {
-        if (visitType != "appointment" || !multipleOffices || date.isBlank()) return@LaunchedEffect
-        multiStopOffices.filter { it.isNotBlank() }.distinct().forEach { code ->
-            if (state.stopAvailability[stopAvailabilityKey(code, date)] == null) {
-                viewModel.loadStopAvailability(code, date)
+@Composable
+internal fun BookingSteps(booking: BookingState, facts: BookingFacts, actions: BookingActions) {
+    val draft = booking.draft
+    BackHandler(onBack = actions.back)
+    var choosingPeople by remember { mutableStateOf(false) }
+    val steps = draft.steps(facts)
+    val now = steps.indexOf(draft.step)
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = if (choosingPeople) Modifier.clearAndSetSemantics {} else Modifier,
+            containerColor = AppBackground,
+            topBar = {
+                Column {
+                    NavyTopBar(
+                        title = {
+                            Text(
+                                when {
+                                    draft.editing -> "Change your answer"
+                                    draft.adding && draft.step != BookingStep.CHECK -> "Add another office"
+                                    else -> "Book a visit"
+                                },
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        },
+                        onBack = actions.back,
+                        actions = { IconButton(onClick = actions.leave) { Icon(Icons.Rounded.Close, contentDescription = "Close. Your answers are kept") } },
+                        goldEdge = draft.editing,
+                    )
+                    if (!draft.editing) {
+                        StepNames(steps.map { it.label }, now) { index -> actions.goTo { it.open(steps[index]) } }
+                    }
+                }
+            },
+            bottomBar = {
+                StepButton(
+                    text = when {
+                        draft.step == BookingStep.CHECK -> if (draft.walkIn) "Get my pass" else "Send request"
+                        draft.editing -> "Save"
+                        else -> "Next"
+                    },
+                    ready = draft.problem().isBlank(),
+                    busy = booking.busy,
+                    error = draft.error,
+                    onClick = actions.next,
+                )
+            },
+        ) { padding ->
+            AnimatedContent(
+                targetState = draft.step to draft.index,
+                transitionSpec = {
+                    val forward = targetState.first.ordinal + targetState.second * 10 >= initialState.first.ordinal + initialState.second * 10
+                    (slideInHorizontally { if (forward) it / 8 else -it / 8 } + fadeIn()) togetherWith fadeOut()
+                },
+                label = "step",
+                modifier = Modifier.padding(padding),
+            ) { (step, index) ->
+                // The step sliding out keeps showing its own office.
+                val shown = if (index in draft.offices.indices) draft.copy(step = step, index = index) else draft
+                when (step) {
+                    BookingStep.OFFICE -> OfficeStep(shown, facts, actions)
+                    BookingStep.REASON -> StepPage(shown.notice) { item { ReasonStep(shown, facts, actions) } }
+                    BookingStep.PERSON -> PersonStep(shown, facts, actions)
+                    BookingStep.TIME -> StepPage(shown.notice) { item { TimeStep(shown, booking, facts, actions) } }
+                    BookingStep.CHECK -> StepPage(shown.notice) { item { CheckStep(shown, facts, actions) { choosingPeople = true } } }
+                }
             }
         }
+        if (choosingPeople) {
+            ChangePeopleSheet(
+                initial = remember { draft.people.map { PersonDto(fullName = it.fullName, isAdult = it.isAdult, gateStatus = "expected") } },
+                saving = false,
+                error = null,
+                note = "Add each person by the name on their ID. Only you need the app.",
+                onSave = { people ->
+                    actions.answer { it.copy(people = people) }
+                    choosingPeople = false
+                },
+                onDismiss = { choosingPeople = false },
+            )
+        }
     }
+}
 
-    val selectedOffice = state.offices.firstOrNull { it.code == officeCode }
-    val commonFieldsReady = officeCode.isNotBlank() && purpose.isNotBlank() && subject.isNotBlank()
-    val canSubmit = commonFieldsReady && !state.busy &&
-        (visitType == "walk_in" || selectedSlot != null)
+@Composable
+private fun StepPage(notice: String, content: LazyListScope.() -> Unit) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (notice.isNotBlank()) item { Note(notice, tone = NoteTone.AMBER) }
+        content()
+    }
+}
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
+/* ---- Office ---- */
+
+/** Every office from A to Z. The search looks at offices, buildings and the people to visit. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun OfficeStep(draft: BookingDraft, facts: BookingFacts, actions: BookingActions) {
+    val query = draft.query.trim()
+    val letters = remember(facts.offices) { officesByLetter(facts.offices) }
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var headerHeight by remember { mutableIntStateOf(0) }
+    val banner = actions.addToVisit
+    // Where each letter starts in the list: after the title, the note when there is one, and the search.
+    val before = 2 + (if (banner != null) 1 else 0)
+    val starts = remember(letters, before) { letters.values.runningFold(before) { sum, offices -> sum + offices.size + 1 } }
+    LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 18.dp)) {
         item {
-            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    "Book a visit",
-                    style = MaterialTheme.typography.headlineMedium.copy(fontSize = 24.sp),
-                    color = IsatuBlueDark,
-                )
-                Text(
-                    "Choose how you'll visit the campus.",
-                    color = MutedInk,
-                    style = MaterialTheme.typography.bodyMedium,
+            Box(Modifier.padding(start = 18.dp, end = 18.dp, top = 18.dp)) {
+                StepHeading(
+                    if (draft.index > 0) "Which office is next?" else "Which office are you visiting?",
+                    when {
+                        draft.index == 0 -> null
+                        draft.walkIn -> "You can walk in at these offices now."
+                        else -> "On the same day as your first office, ${fullDay(draft.date)}."
+                    },
                 )
             }
         }
-
-        if (!multipleOffices) {
+        if (banner != null) {
             item {
-                SelectionField(
-                    label = "Destination",
-                    selectedText = selectedOffice?.name.orEmpty(),
-                    placeholder = "Select an office",
-                    options = state.offices.map { it.code to it.name },
-                    enabledOptions = state.offices.filter { it.acceptingVisitors }.map { it.code }.toSet(),
-                    onSelect = { officeCode = it },
-                )
-                selectedOffice?.location?.takeIf { it.isNotBlank() }?.let { location ->
-                    Text(location, style = MaterialTheme.typography.bodySmall, color = MutedInk, modifier = Modifier.padding(top = 6.dp))
-                }
-                selectedOffice?.takeIf { !it.acceptingVisitors }?.let {
-                    Text(
-                        it.unavailableReason.ifBlank { "This office is not accepting visitors right now." },
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                }
-            }
-        }
-
-        item {
-            Text("Visitor type", style = MaterialTheme.typography.titleMedium)
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    VisitTypeButton(
-                        text = "Walk-in",
-                        selected = visitType == "walk_in",
-                        onClick = { visitType = "walk_in" },
-                        modifier = Modifier.weight(1f),
-                    )
-                    VisitTypeButton(
-                        text = "Appointment",
-                        selected = visitType == "appointment",
-                        onClick = { visitType = "appointment" },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().toggleable(
-                        value = multipleOffices,
-                        role = Role.Switch,
-                        onValueChange = { multipleOffices = it },
-                    ).padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Visiting more than one office?", fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "Add up to three offices and use one pass for the whole trip.",
-                            color = MutedInk,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
+                Box(Modifier.padding(start = 18.dp, end = 18.dp, top = 12.dp)) {
+                    Note("You're on campus now.", "Need another office today? Add it to this visit.") {
+                        OutlinedButton(onClick = banner, colors = blueOutline(), modifier = Modifier.fillMaxWidth()) { Text("Add an office to this visit", fontWeight = FontWeight.SemiBold) }
                     }
-                    Switch(checked = multipleOffices, onCheckedChange = null)
                 }
             }
         }
-
-        item {
-            PeopleWithYouCard(
-                people = people,
-                onAdd = { onAddPerson { person -> if (people.size < MAX_PEOPLE_WITH_VISITOR) people.add(person) } },
-                onRemove = { index -> if (index in people.indices) people.removeAt(index) },
-            )
-        }
-
-        if (multipleOffices) {
-            val walkIn = visitType == "walk_in"
-            multiStopBookingItems(
-                state = state,
-                draft = multiStop,
-                walkIn = walkIn,
-                date = date,
-                purposes = visitPurposes,
-                onPickDate = { showDatePicker = true },
-                onSubmit = { viewModel.createVisit(visitType, multiStop.toRequests(walkIn), people.toList()) },
-            )
-            item { Spacer(Modifier.height(12.dp)) }
-            return@LazyColumn
-        }
-
-        item {
-            SelectionField(
-                label = "Reason for visiting",
-                selectedText = purpose,
-                placeholder = "Select a purpose",
-                options = visitPurposes.map { it to it },
-                onSelect = { purpose = it },
-            )
-        }
-
-        item {
-            OutlinedTextField(
-                value = subject,
-                onValueChange = { subject = it.take(150) },
-                label = { Text("Subject / concern") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                shape = RoundedCornerShape(10.dp),
-            )
-        }
-
-        item {
-            OutlinedTextField(
-                value = details,
-                onValueChange = { details = it.take(3000) },
-                label = { Text("Additional details (optional)") },
-                modifier = Modifier.fillMaxWidth(),
-                minLines = 3,
-                shape = RoundedCornerShape(10.dp),
-            )
-        }
-
-        if (visitType == "appointment") {
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    border = BorderStroke(1.dp, BorderSoft),
-                    shape = RoundedCornerShape(14.dp),
-                ) {
-                    Column(
-                        Modifier.fillMaxWidth().padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text("Appointment schedule", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            if (officeCode.isBlank()) "Select a destination first." else "Choose a date to see that office's available times.",
-                            color = MutedInk,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        OutlinedButton(
-                            onClick = { showDatePicker = true },
-                            enabled = officeCode.isNotBlank(),
-                            modifier = Modifier.fillMaxWidth().height(54.dp),
-                            shape = RoundedCornerShape(10.dp),
-                        ) {
-                            Icon(Icons.Rounded.CalendarMonth, contentDescription = null)
-                            Spacer(Modifier.size(8.dp))
-                            Text(if (date.isBlank()) "Choose appointment date" else formatBookingDate(date))
+        stickyHeader {
+            Column(
+                Modifier.fillMaxWidth().background(AppBackground).onSizeChanged { headerHeight = it.height }.padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 4.dp),
+            ) {
+                SearchBox("Search an office or a person", draft.query) { text -> actions.answer { it.copy(query = text) } }
+                if (query.isBlank() && letters.size > 1) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp)) {
+                        letters.keys.forEachIndexed { i, letter ->
+                            Box(
+                                Modifier.width(44.dp).height(44.dp).clip(RoundedCornerShape(10.dp))
+                                    .clickable(role = Role.Button, onClickLabel = "Go to $letter") { scope.launch { list.animateScrollToItem(starts[i], -headerHeight) } },
+                                contentAlignment = Alignment.Center,
+                            ) { Text(letter.toString(), color = IsatuBlue, fontWeight = FontWeight.Bold) }
                         }
                     }
                 }
             }
-            if (date.isNotBlank() && state.busy && state.availability == null) {
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = BlueSurface),
-                        border = BorderStroke(1.dp, Color(0xFFBED6FA)),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Row(Modifier.fillMaxWidth().padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Schedule, contentDescription = null, tint = IsatuBlue)
-                            Spacer(Modifier.size(10.dp))
-                            Text("Checking available times…", color = IsatuBlueDark)
-                        }
-                    }
-                }
-            }
-            state.availability?.let { availability ->
-                if (availability.slots.isEmpty()) {
-                    item { EmptyState("No available time", availability.message ?: "Try another date or office.") }
-                } else {
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("Available times", style = MaterialTheme.typography.titleMedium)
-                            Text("Philippine Time • select one slot", color = MutedInk, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                    items(availability.slots.chunked(2), key = { row -> row.first().scheduledStartAt }) { slotRow ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            slotRow.forEach { slot ->
-                                val selected = selectedSlot?.scheduledStartAt == slot.scheduledStartAt
-                                Card(
-                                    modifier = Modifier.weight(1f).selectable(selected) { selectedSlot = slot },
-                                    colors = CardDefaults.cardColors(containerColor = if (selected) BlueSurface else Color.White),
-                                    border = BorderStroke(1.dp, if (selected) IsatuBlue else BorderSoft),
-                                    shape = RoundedCornerShape(12.dp),
-                                ) {
-                                    Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            RadioButton(selected = selected, onClick = { selectedSlot = slot })
-                                            Text(
-                                                formatTimeRange(slot.scheduledStartAt, slot.scheduledEndAt),
-                                                fontWeight = FontWeight.SemiBold,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                        }
-                                        Text(
-                                            if (slot.remainingCapacity == 1) "1 space left" else "${slot.remainingCapacity} spaces left",
-                                            color = MutedInk,
-                                            style = MaterialTheme.typography.bodySmall,
-                                        )
-                                    }
-                                }
-                            }
-                            if (slotRow.size == 1) Spacer(Modifier.weight(1f))
-                        }
-                    }
-                    selectedSlot?.let { slot ->
-                        item {
-                            Card(
-                                colors = CardDefaults.cardColors(containerColor = Color(0xFFEAF8F0)),
-                                border = BorderStroke(1.dp, Color(0xFF9ED8B5)),
-                                shape = RoundedCornerShape(12.dp),
-                            ) {
-                                Row(Modifier.fillMaxWidth().padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.Schedule, contentDescription = null, tint = Color(0xFF087443))
-                                    Spacer(Modifier.size(10.dp))
-                                    Column {
-                                        Text("Selected appointment", fontWeight = FontWeight.SemiBold, color = Color(0xFF087443))
-                                        Text("${formatBookingDate(date)} • ${formatTimeRange(slot.scheduledStartAt, slot.scheduledEndAt)}", color = Ink)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+        }
+        if (query.isBlank()) {
+            letters.forEach { (letter, offices) ->
+                item { ListLabel(letter.toString()) }
+                officeRows(offices, draft, actions)
             }
         } else {
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = BlueSurface),
-                    border = BorderStroke(1.dp, Color(0xFFBED6FA)),
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Text(
-                        "Your walk-in QR pass is created immediately. Present it with a valid ID at Security. The pass expires if it is not used within one hour.",
-                        modifier = Modifier.padding(15.dp),
-                        color = IsatuBlueDark,
-                    )
+            val offices = facts.offices.filter { officeMatches(it, query) }.sortedBy { it.name.lowercase() }
+            val people = peopleMatching(facts.offices, query)
+            if (offices.isNotEmpty()) {
+                item { ListLabel("Offices") }
+                officeRows(offices, draft, actions)
+            }
+            if (people.isNotEmpty()) {
+                item { ListLabel("People") }
+                itemsIndexed(people, key = { _, hit -> "person-${hit.second.id}" }) { index, (office, person) ->
+                    Box(Modifier.padding(horizontal = 18.dp).rowInGroup(index, people.lastIndex)) {
+                        OfficeRow(
+                            name = person.name,
+                            where = "${person.position}, ${office.name}",
+                            selected = draft.current.personId == person.id,
+                            onClick = { actions.answer { it.chooseOffice(office.code, person.id) } },
+                            problem = draft.officeProblem(office),
+                            status = when (person.status.state) { "in", "later" -> "In today"; "away" -> "Away"; else -> "Not in" },
+                            statusColor = when (person.status.state) { "in", "later" -> IsatuGreen; "away" -> AmberInk; else -> MutedInk },
+                        )
+                    }
                 }
             }
+            if (offices.isEmpty() && people.isEmpty()) {
+                item { Text("Nothing found. Try another word.", color = MutedInk, modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) }
+            }
         }
+    }
+}
 
-        item {
-            PrimaryButton(
-                text = if (visitType == "walk_in") "Create walk-in pass" else "Submit appointment request",
-                onClick = {
-                    viewModel.createAppointment(
-                        visitType = visitType,
-                        officeCode = officeCode,
-                        purpose = purpose,
-                        subject = subject,
-                        details = details,
-                        start = selectedSlot?.scheduledStartAt.orEmpty(),
-                        end = selectedSlot?.scheduledEndAt.orEmpty(),
-                        people = people.toList(),
-                    )
-                },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = canSubmit,
+@Composable
+private fun ListLabel(text: String) {
+    Text(
+        text,
+        color = IsatuBlueDark,
+        fontWeight = FontWeight.Bold,
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 5.dp).semantics { heading() },
+    )
+}
+
+private fun LazyListScope.officeRows(offices: List<OfficeDto>, draft: BookingDraft, actions: BookingActions) {
+    itemsIndexed(offices, key = { _, office -> office.code }) { index, office ->
+        val (status, color) = officeStatus(office)
+        Box(Modifier.padding(horizontal = 18.dp).rowInGroup(index, offices.lastIndex)) {
+            OfficeRow(
+                name = office.name,
+                where = office.location,
+                selected = draft.current.officeCode == office.code,
+                onClick = { actions.answer { it.chooseOffice(office.code) } },
+                problem = draft.officeProblem(office),
+                note = officeNote(office),
+                status = status,
+                statusColor = color,
             )
         }
-        item { Spacer(Modifier.height(12.dp)) }
     }
+}
 
-    if (showDatePicker) {
-        val manilaZone = ZoneId.of("Asia/Manila")
-        val today = remember { LocalDate.now(manilaZone) }
-        val lastBookableDate = remember(today) { today.plusDays(180) }
-        val allowedDates = remember(today, lastBookableDate) {
-            object : SelectableDates {
-                override fun isSelectableDate(utcTimeMillis: Long): Boolean {
-                    val candidate = Instant.ofEpochMilli(utcTimeMillis).atZone(ZoneId.of("UTC")).toLocalDate()
-                    return !candidate.isBefore(today) && !candidate.isAfter(lastBookableDate)
-                }
+private fun officeStatus(office: OfficeDto): Pair<String, Color> = when (office.openStatus.state) {
+    "open" -> "Open" to IsatuGreen
+    "break", "paused" -> "Paused" to AmberInk
+    "closed" -> "Closed" to MutedInk
+    else -> "" to MutedInk
+}
 
-                override fun isSelectableYear(year: Int): Boolean = year in today.year..lastBookableDate.year
+/** "Until 1:00 PM, Lunch break", or when a closed office opens. */
+internal fun officeNote(office: OfficeDto): String = when (office.openStatus.state) {
+    "break", "paused" -> listOfNotNull(office.openStatus.until?.let { "Until ${untilText(it)}" }, office.openStatus.label.ifBlank { null }).joinToString(", ")
+    "closed" -> office.walkIn.line.takeIf { it.startsWith("Opens") }.orEmpty()
+    else -> ""
+}
+
+private fun untilText(until: String): String {
+    val end = serverDateTime(until) ?: return until
+    return if (end.toLocalDate() == LocalDate.now(ManilaZone)) clockTime(end) else formatDayLabel(end.toLocalDate())
+}
+
+/* ---- Reason and person ---- */
+
+@Composable
+private fun ReasonStep(draft: BookingDraft, facts: BookingFacts, actions: BookingActions) {
+    val answer = draft.current
+    ReasonQuestion(
+        officeName = facts.officeName(answer.officeCode),
+        reason = answer.reason,
+        need = answer.need,
+        onReason = { reason -> actions.answer { draft -> draft.change { it.copy(reason = reason) } } },
+        onNeed = { need -> actions.answer { draft -> draft.change { it.copy(need = need) } } },
+    ) {
+        if (answer.moreOpen || answer.more.isNotBlank()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("More details (optional)", fontWeight = FontWeight.SemiBold, color = Ink)
+                OutlinedTextField(
+                    value = answer.more,
+                    onValueChange = { text -> actions.answer { draft -> draft.change { it.copy(more = text.take(3000)) } } },
+                    minLines = 3,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = Color.White, unfocusedContainerColor = Color.White),
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "More details, optional" },
+                )
+            }
+        } else {
+            TextButton(onClick = { actions.answer { draft -> draft.change { it.copy(moreOpen = true) } } }, contentPadding = PaddingValues(0.dp)) {
+                Text("Add more details (optional)", fontWeight = FontWeight.SemiBold)
             }
         }
-        val initialDate = remember(date, today) {
-            runCatching { date.takeIf(String::isNotBlank)?.let(LocalDate::parse) }.getOrNull() ?: today.plusDays(1)
+    }
+}
+
+/** Why a person can't be chosen for the day of the trip, or "". Without a day yet, anyone can. */
+private fun notInOn(draft: BookingDraft, days: List<Int>, inToday: Boolean): String {
+    if (draft.index == 0) return ""
+    if (draft.walkIn) return if (inToday) "" else "Not in today"
+    val day = runCatching { LocalDate.parse(draft.date) }.getOrNull() ?: return ""
+    return if (day.dayOfWeek.value in days) "" else "Not in ${onDay(draft.date)}"
+}
+
+@Composable
+private fun PersonStep(draft: BookingDraft, facts: BookingFacts, actions: BookingActions) {
+    val people = facts.office(draft.current.officeCode)?.people.orEmpty()
+    val query = draft.query.trim()
+    StepPage(draft.notice) {
+        item { StepHeading("Do you need to see a certain person?", "Optional. If not, just tap Next.") }
+        if (people.size > 6) item { SearchBox("Search a name or position", draft.query) { text -> actions.answer { it.copy(query = text) } } }
+        if (query.isBlank()) item { AnyoneChoice(draft.current.personId == null) { actions.answer { it.choosePerson(null) } } }
+        val shown = people.filter { query.isBlank() || it.name.contains(query, true) || it.position.contains(query, true) }
+        itemsIndexed(shown, key = { _, person -> person.id }) { _, person ->
+            PersonChoice(person, draft.current.personId == person.id, notInOn(draft, person.days, person.isInToday)) { actions.answer { it.choosePerson(person.id) } }
         }
-        val pickerState = androidx.compose.material3.rememberDatePickerState(
-            initialSelectedDateMillis = initialDate.atStartOfDay(ZoneId.of("UTC")).toInstant().toEpochMilli(),
-            selectableDates = allowedDates,
+        if (shown.isEmpty() && query.isNotBlank()) item { Text("Nothing found. Try another word.", color = MutedInk) }
+    }
+}
+
+/* ---- Time ---- */
+
+private const val NOT_A_BOOKING = "A walk-in is not a booking. The office may be busy or closed when you arrive."
+
+@Composable
+private fun TimeStep(draft: BookingDraft, booking: BookingState, facts: BookingFacts, actions: BookingActions) {
+    val answer = draft.current
+    val options = facts.options(answer)
+    val person = facts.person(answer)
+    val office = facts.officeName(answer.officeCode)
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (draft.index > 0) {
+            StepHeading("What time at ${theOffice(office)}?", "${fullDay(draft.date)}, the same day as your first office. These times leave 10 minutes to walk between offices.")
+        } else {
+            StepHeading(if (person != null) "When do you want to see ${person.name}?" else "When do you want to come?")
+        }
+        booking.failed?.let { reason ->
+            Note(reason, tone = NoteTone.AMBER) { OutlinedButton(onClick = actions.retry, colors = blueOutline(), modifier = Modifier.fillMaxWidth()) { Text("Try again", fontWeight = FontWeight.SemiBold) } }
+        }
+        if (options == null) {
+            if (booking.failed == null) LoadingBlock("Checking free times…")
+            return@Column
+        }
+        if (draft.index == 0) {
+            WalkInChoice(draft, facts, options, actions)
+            OptionCard(
+                title = "Book a day and time",
+                selected = draft.type == APPOINTMENT,
+                onClick = { actions.answer { it.copy(type = APPOINTMENT, error = "") } },
+                enabled = options.bookingBlocked == null,
+                line = options.bookingBlocked ?: "A sure time, once the office approves it.",
+                leading = { circle -> RoundIcon(Icons.Rounded.CalendarMonth, circle) },
+            )
+            if (draft.type == APPOINTMENT) DayChoice(draft, options, actions)
+        }
+        if (draft.type == APPOINTMENT) DayTimes(draft, facts, booking.failed != null, actions)
+    }
+}
+
+/** "Now, as a walk-in": the next free time, or why there is none, and what that means. */
+@Composable
+private fun WalkInChoice(draft: BookingDraft, facts: BookingFacts, options: BookingOptionsData, actions: BookingActions) {
+    val offer = options.walkIn
+    val blocked = draft.walkInBlocked(facts)
+    val start = offer.start
+    OptionCard(
+        title = "Now, as a walk-in",
+        selected = draft.walkIn,
+        onClick = { actions.answer { it.copy(type = WALK_IN, error = "") } },
+        enabled = blocked == null,
+        line = when {
+            blocked != null -> "Not possible now. $blocked"
+            start != null -> "Next free time: ${formatTimeOfDay(start)}"
+            offer.why.isNotBlank() -> offer.why
+            else -> "You get a time when the guard scans your pass."
+        },
+        lineColor = when {
+            blocked != null -> MutedInk
+            start != null -> IsatuGreen
+            offer.why.isNotBlank() -> AmberInk
+            else -> MutedInk
+        },
+        leading = { circle -> RoundIcon(Icons.AutoMirrored.Rounded.DirectionsWalk, circle) },
+    )
+    when {
+        blocked != null -> {
+            if (facts.visitRunning == null && offer.personBlocked) {
+                TextButton(onClick = { actions.goTo { draft -> draft.choosePerson(null).copy(type = WALK_IN) } }, contentPadding = PaddingValues(0.dp)) {
+                    Text("See anyone in the office now instead", fontWeight = FontWeight.SemiBold)
+                }
+            }
+            actions.addToVisit?.let { add -> TextButton(onClick = add, contentPadding = PaddingValues(0.dp)) { Text("Add an office to this visit", fontWeight = FontWeight.SemiBold) } }
+        }
+        !draft.walkIn -> Unit
+        start != null -> Note("Be at the gate by ${formatTimeOfDay(offer.keptUntil.orEmpty())} to keep ${formatTimeOfDay(start)}.", NOT_A_BOOKING)
+        offer.why.isNotBlank() -> Note("You can still come, but you're not sure to be seen.", "You may wait, or the office may ask you to come back.", NoteTone.AMBER) {
+            options.nextToday?.takeIf { options.bookingBlocked == null }?.let { later ->
+                OutlinedButton(
+                    onClick = { actions.answer { it.copy(type = APPOINTMENT).chooseDay(later.take(10)).change { answer -> answer.copy(start = later) } } },
+                    colors = blueOutline(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Book ${formatTimeOfDay(later)} instead", fontWeight = FontWeight.SemiBold) }
+            }
+        }
+        else -> Note("Your last walk-in wasn't used, so no time is kept yet.", NOT_A_BOOKING)
+    }
+}
+
+/** The next days with their free times, and the whole month behind a link. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DayChoice(draft: BookingDraft, options: BookingOptionsData, actions: BookingActions) {
+    var month by remember { mutableStateOf(false) }
+    val days = stripDays(options, draft.date)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(monthName(draft.date.ifBlank { days.firstOrNull()?.date.orEmpty() }), fontWeight = FontWeight.SemiBold, color = Ink)
+        TextButton(onClick = { month = true }) { Text("See the whole month", fontWeight = FontWeight.SemiBold) }
+    }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        days.forEach { day -> DayButton(day, day.date == draft.date) { actions.answer { it.chooseDay(day.date) } } }
+    }
+    if (month) {
+        val free = remember(options) { options.days.filter { it.free > 0 }.map { it.date }.toSet() }
+        val picker = rememberDatePickerState(
+            initialSelectedDateMillis = utcMillis(draft.date),
+            selectableDates = remember(free) {
+                object : SelectableDates {
+                    override fun isSelectableDate(utcTimeMillis: Long) = utcDate(utcTimeMillis) in free
+                    override fun isSelectableYear(year: Int) = free.any { it.startsWith("$year-") }
+                }
+            },
         )
         DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
+            onDismissRequest = { month = false },
             confirmButton = {
-                TextButton(
-                    enabled = pickerState.selectedDateMillis != null,
-                    onClick = {
-                        pickerState.selectedDateMillis?.let {
-                            date = Instant.ofEpochMilli(it).atZone(ZoneId.of("UTC")).toLocalDate().toString()
-                        }
-                        showDatePicker = false
-                    },
-                ) { Text("Use date") }
+                TextButton(enabled = picker.selectedDateMillis != null, onClick = {
+                    picker.selectedDateMillis?.let { millis -> actions.answer { it.chooseDay(utcDate(millis)) } }
+                    month = false
+                }) { Text("Use this day") }
             },
-            dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("Cancel") } },
-        ) { DatePicker(pickerState) }
+            dismissButton = { TextButton(onClick = { month = false }) { Text("Cancel") } },
+        ) {
+            DatePicker(
+                picker,
+                title = { Text("Only days with a free time can be chosen.", modifier = Modifier.padding(start = 24.dp, end = 12.dp, top = 16.dp), color = MutedInk) },
+                showModeToggle = false,
+            )
+        }
     }
 }
 
+private fun utcMillis(date: String): Long? = runCatching { LocalDate.parse(date).atStartOfDay(ZoneId.of("UTC")).toInstant().toEpochMilli() }.getOrNull()
+private fun utcDate(millis: Long): String = Instant.ofEpochMilli(millis).atZone(ZoneId.of("UTC")).toLocalDate().toString()
+private fun monthName(date: String): String = runCatching { LocalDate.parse(date).format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.US)) }.getOrDefault("")
+
 @Composable
-internal fun VisitTypeButton(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    // Narrow side padding, so "Appointment" stays on one line on a 360 dp phone.
-    OutlinedButton(
-        onClick = onClick,
-        modifier = modifier.height(52.dp),
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, if (selected) IsatuBlue else BorderSoft),
-        contentPadding = PaddingValues(horizontal = 10.dp),
+private fun DayButton(day: BookingDayDto, selected: Boolean, onClick: () -> Unit) {
+    val date = LocalDate.parse(day.date)
+    val open = day.free > 0
+    val shape = RoundedCornerShape(13.dp)
+    val ink = if (selected && open) Color.White else if (open) Ink else MutedInk
+    val name = if (date == LocalDate.now(ManilaZone)) "Today" else date.format(DateTimeFormatter.ofPattern("EEE", Locale.US))
+    Column(
+        Modifier
+            .clip(shape)
+            .background(if (selected && open) IsatuBlueDark else if (open) Color.White else Color(0xFFEDF0F4))
+            .border(1.5.dp, if (selected && open) IsatuBlueDark else BorderSoft, shape)
+            .selectable(selected = selected, enabled = open, role = Role.RadioButton, onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = fullDay(day.date) + if (open) "" else ", ${day.why}" }
+            .size(width = 60.dp, height = 72.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
-        RadioButton(selected = selected, onClick = null)
-        Text(text, color = if (selected) IsatuBlueDark else Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(name, fontSize = 12.5.sp, lineHeight = 16.sp, color = if (selected && open) Color.White else MutedInk)
+        Text(date.dayOfMonth.toString(), fontSize = if (open) 18.sp else 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, color = ink)
+        if (!open) Text(day.why, fontSize = 12.sp, lineHeight = 14.sp, color = MutedInk)
     }
 }
 
 @Composable
-internal fun SelectionField(
-    label: String,
-    selectedText: String,
-    placeholder: String,
-    options: List<Pair<String, String>>,
-    enabledOptions: Set<String> = options.map { it.first }.toSet(),
-    onSelect: (String) -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = MutedInk)
-        Box(Modifier.fillMaxWidth()) {
-            OutlinedButton(
-                onClick = { expanded = true },
-                modifier = Modifier.fillMaxWidth().height(54.dp),
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp),
-            ) {
-                Text(
-                    selectedText.ifBlank { placeholder },
-                    modifier = Modifier.weight(1f),
-                    color = if (selectedText.isBlank()) MutedInk else Ink,
-                    textAlign = TextAlign.Start,
-                )
-                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Open $label")
+private fun DayTimes(draft: BookingDraft, facts: BookingFacts, failed: Boolean, actions: BookingActions) {
+    val times = draft.times(facts)
+    val person = facts.person(draft.current)
+    when {
+        draft.date.isBlank() -> Note("No free time in the next 6 months.", if (person != null) "Go back and choose another person." else "", NoteTone.AMBER)
+        times == null -> if (!failed) LoadingBlock("Checking free times…")
+        times.none { it.free } -> Note("No free time ${onDay(draft.date)}.", if (draft.index == 0) "Choose another day." else "", NoteTone.AMBER) {
+            if (draft.index > 0) {
+                TextButton(onClick = { actions.goTo { it.edit(0, BookingStep.TIME) } }, contentPadding = PaddingValues(0.dp)) { Text("Change the day of the trip", fontWeight = FontWeight.SemiBold) }
             }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                options.forEach { (value, text) ->
-                    DropdownMenuItem(
-                        text = {
-                            Column {
-                                Text(text)
-                                if (value !in enabledOptions) {
-                                    Text("Not accepting visitors", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                        },
-                        enabled = value in enabledOptions,
-                        onClick = {
-                            onSelect(value)
-                            expanded = false
-                        },
-                    )
+        }
+        else -> {
+            TimeGrid(times.map { TimeChoice(it.scheduledStartAt, it.free) }, draft.current.start) { picked ->
+                times.firstOrNull { it.scheduledStartAt == picked.start }?.let { time: DayTimeDto -> actions.answer { it.chooseTime(time) } }
+            }
+            facts.alsoBooked(draft.current)?.let { Note(alsoBookedText(it), "You can still book this one.", NoteTone.AMBER) }
+        }
+    }
+}
+
+/* ---- Check ---- */
+
+/** "First office", "Second office", "Third office". */
+internal fun officeNumber(position: Int): String = listOf("First", "Second", "Third").getOrElse(position) { "Next" } + " office"
+
+@Composable
+private fun CheckStep(draft: BookingDraft, facts: BookingFacts, actions: BookingActions, onPeople: () -> Unit) {
+    val many = draft.offices.size > 1
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        StepHeading("Check your visit", "Nothing is sent yet. You can still change anything.")
+        draft.inOrder().forEachIndexed { position, (index, answer) ->
+            val office = facts.office(answer.officeCode)
+            val person = facts.person(answer)
+            val change = { step: BookingStep -> { actions.goTo { it.edit(index, step) } } }
+            Slip(
+                title = if (many) officeNumber(position) else "",
+                onRemove = if (many) ({ actions.answer { it.removeOffice(index) } }) else null,
+            ) {
+                SlipRow("Office", office?.name.orEmpty(), office?.location.orEmpty(), first = true, action = "Change", onAction = change(BookingStep.OFFICE))
+                SlipRow("Reason", answer.reason, answer.need.trim(), action = "Change", onAction = change(BookingStep.REASON))
+                SlipRow(
+                    "Person",
+                    person?.name ?: "Anyone in the office",
+                    person?.position ?: if (answer.reason == DOCUMENT_REQUEST) "You don't need a certain person for a document" else "",
+                    action = if (office?.people.isNullOrEmpty()) "" else "Change",
+                    onAction = change(BookingStep.PERSON),
+                )
+                val (time, line) = when {
+                    draft.walkIn && index > 0 -> "Walk-in, after the first office" to ""
+                    draft.walkIn -> walkInLines(facts.options(answer))
+                    else -> "${fullDay(draft.date)}, ${timeSpan(answer.start, answer.end)}" to facts.alsoBooked(answer)?.let(::alsoBookedText).orEmpty()
                 }
+                SlipRow(
+                    "Time",
+                    time,
+                    line,
+                    action = if (draft.walkIn && index > 0) "" else "Change",
+                    onAction = change(BookingStep.TIME),
+                    lineColor = if (draft.walkIn) MutedInk else AmberInk,
+                )
+            }
+        }
+        Slip {
+            SlipRow(
+                "Coming with you",
+                if (draft.people.isEmpty()) "Just you" else peopleNamesText(draft.people.map { it.fullName to it.isAdult }),
+                first = true,
+                action = if (draft.people.isEmpty()) "Add" else "Change",
+                onAction = onPeople,
+            )
+            if (draft.offices.size < TRIP_MAX_OFFICES) {
+                SlipRow("Another office on this trip", if (many) "Up to $TRIP_MAX_OFFICES offices" else "Only this office", action = "Add", onAction = { actions.goTo { it.addOffice() } })
             }
         }
     }
 }
 
-private fun formatBookingDate(value: String): String = runCatching {
-    LocalDate.parse(value).format(DateTimeFormatter.ofPattern("EEEE, MMM d, yyyy", Locale.US))
-}.getOrDefault(value)
-
-private fun formatTimeRange(start: String, end: String): String {
-    fun time(value: String): String = runCatching {
-        val input = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
-        val output = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US)
-        output.format(requireNotNull(input.parse(value)))
-    }.getOrDefault(value)
-    return "${time(start)} – ${time(end)}"
-}
+/** "10:00 – 10:30 AM". */
+internal fun timeSpan(start: String, end: String): String = formatVisitTime(start, end).substringAfterLast(", ")

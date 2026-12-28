@@ -11,6 +11,7 @@ declare(strict_types=1);
 require_once __DIR__ . "/personnel.php";
 require_once __DIR__ . "/appointment_offices.php";
 require_once __DIR__ . "/office_availability_service.php";
+require_once __DIR__ . "/office_people_service.php";
 require_once __DIR__ . "/office_directions_service.php";
 require_once __DIR__ . "/campus_map_service.php";
 
@@ -293,6 +294,8 @@ function admin_offices(mysqli $conn, DateTimeImmutable $now, ?array $staff = nul
             "is_active" => (int) $row["is_active"] === 1,
             "where" => (string) $row["location"],
             "staff" => [],
+            // Names visitors can choose when they book (PEOPLE_AND_WALKINS.md).
+            "to_visit" => [],
             "waiting" => 0,
             "oldest_waiting_at" => null,
             "next_expiry_at" => null,
@@ -313,6 +316,11 @@ function admin_offices(mysqli $conn, DateTimeImmutable $now, ?array $staff = nul
                 "id" => $person["id"], "name" => $person["name"], "online" => $person["online"],
             ];
             $offices[$person["office_code"]]["setup"]["staff"] = true;
+        }
+    }
+    foreach (office_people_list($conn, null) as $person) {
+        if (isset($offices[$person["office_code"]])) {
+            $offices[$person["office_code"]]["to_visit"][] = $person["name"];
         }
     }
 
@@ -449,7 +457,7 @@ function admin_right_now(mysqli $conn, DateTimeImmutable $now): array
     $visitsReady = admin_table_ready($conn, "visits");
     $inside = $visitsReady
         ? "(SELECT COUNT(*) FROM appointments WHERE status = 'checked_in' AND visit_id IS NULL)
-           + (SELECT COUNT(*) FROM visits WHERE status = 'checked_in')"
+           + (SELECT COUNT(*) FROM visits WHERE status = 'checked_in'" . visit_not_paused($conn) . ")"
         : "(SELECT COUNT(*) FROM appointments WHERE status = 'checked_in')";
     $nowSql = $now->format("Y-m-d H:i:s");
     $todayEnd = $now->setTime(23, 59, 59)->format("Y-m-d H:i:s");

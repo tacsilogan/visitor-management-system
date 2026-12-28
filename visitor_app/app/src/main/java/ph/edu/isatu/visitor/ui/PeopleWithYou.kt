@@ -97,42 +97,6 @@ private fun cleanName(value: String): String = value.trim().replace(Regex("\\s+"
 
 private fun validName(value: String): Boolean = cleanName(value).let { it.length >= 2 && it.any(Char::isLetter) }
 
-/** Booking: "Anyone coming with you?", under the visit type. */
-@Composable
-fun PeopleWithYouCard(people: List<PersonRequest>, onAdd: () -> Unit, onRemove: (Int) -> Unit) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, BorderSoft),
-        shape = RoundedCornerShape(14.dp),
-    ) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Anyone coming with you?", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = Ink)
-                Text(
-                    "Add each person by the name on their ID. Only you need the app.",
-                    color = MutedInk,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            if (people.isNotEmpty()) {
-                PeopleList(people, onRemove)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AddPersonButton(enabled = people.size < MAX_PEOPLE_WITH_VISITOR, onClick = onAdd)
-                Spacer(Modifier.weight(1f))
-                Text(
-                    if (people.isEmpty()) "Up to $MAX_PEOPLE_WITH_VISITOR" else "${people.size} of $MAX_PEOPLE_WITH_VISITOR",
-                    color = MutedInk,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            if (people.isNotEmpty()) {
-                KeepNamesNote()
-            }
-        }
-    }
-}
-
 @Composable
 private fun AddPersonButton(enabled: Boolean, onClick: () -> Unit) {
     OutlinedButton(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(22.dp), modifier = Modifier.height(44.dp)) {
@@ -186,11 +150,11 @@ private fun PeopleList(people: List<PersonRequest>, onRemove: (Int) -> Unit) {
 }
 
 @Composable
-private fun Initials(name: String, adult: Boolean) {
+internal fun Initials(name: String, adult: Boolean, circle: Color = if (adult) BlueSurface else KidSurface) {
     val parts = name.trim().split(Regex("\\s+")).filter(String::isNotBlank)
     val letters = (parts.getOrNull(0)?.take(1).orEmpty() + parts.getOrNull(1)?.take(1).orEmpty()).uppercase()
     Box(
-        Modifier.size(36.dp).background(if (adult) BlueSurface else KidSurface, CircleShape),
+        Modifier.size(36.dp).background(circle, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Text(letters, color = if (adult) IsatuBlueDark else KidInk, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
@@ -249,7 +213,7 @@ private fun AgeChoice(text: String, selected: Boolean, modifier: Modifier = Modi
 
 /** A sheet from the bottom, over the whole screen, like Delete my account. */
 @Composable
-private fun BoxScope.BottomSheetFrame(title: String, onDismiss: () -> Unit, content: @Composable () -> Unit) {
+internal fun BoxScope.BottomSheetFrame(title: String, onDismiss: () -> Unit, content: @Composable () -> Unit) {
     BackHandler(onBack = onDismiss)
     Box(
         Modifier.matchParentSize().background(SheetScrim)
@@ -272,14 +236,6 @@ private fun BoxScope.BottomSheetFrame(title: String, onDismiss: () -> Unit, cont
     }
 }
 
-/** Booking: add one person. */
-@Composable
-internal fun BoxScope.AddPersonSheet(onAdd: (PersonRequest) -> Unit, onDismiss: () -> Unit) {
-    BottomSheetFrame("Add a person", onDismiss) {
-        AddPersonForm(onAdd = onAdd, onCancel = onDismiss)
-    }
-}
-
 /**
  * Change who's coming, until the guard checks the visitor in. Starts from the people still
  * expected; Save sends the whole new list, and the office sees it.
@@ -291,6 +247,7 @@ internal fun BoxScope.ChangePeopleSheet(
     error: String?,
     onSave: (List<PersonRequest>) -> Unit,
     onDismiss: () -> Unit,
+    note: String = "The office sees the changes. Only you need the app.",
 ) {
     val draft = remember(initial) {
         mutableStateListOf<PersonRequest>().apply {
@@ -302,7 +259,7 @@ internal fun BoxScope.ChangePeopleSheet(
         if (adding) {
             AddPersonForm(onAdd = { draft.add(it); adding = false }, onCancel = { adding = false })
         } else {
-            Text("The office sees the changes. Only you need the app.", color = MutedInk, style = MaterialTheme.typography.bodyMedium)
+            Text(note, color = MutedInk, style = MaterialTheme.typography.bodyMedium)
             if (draft.isEmpty()) {
                 Text("You're coming alone.", color = Ink, fontWeight = FontWeight.SemiBold)
             } else {

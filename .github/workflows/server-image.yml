@@ -77,6 +77,18 @@ jobs:
         run: docker exec web php /var/www/html/phone_tracker/tools/route_line_test.php --database
       - name: Ways in and ways out, Let through and Let in at the gates
         run: docker exec web php /var/www/html/phone_tracker/tools/gate_types_test.php
+      - name: People to visit in each office
+        run: docker exec web php /var/www/html/phone_tracker/tools/office_people_test.php
+      - name: Office times, and the time a walk-in takes
+        run: |
+          docker exec web php /var/www/html/phone_tracker/tools/office_times_test.php
+          docker exec web php /var/www/html/phone_tracker/tools/walk_in_test.php
+      - name: One visit, many offices
+        run: docker exec web php /var/www/html/phone_tracker/tools/one_visit_test.php
+      - name: The app's booking steps and running visit
+        run: docker exec web php /var/www/html/phone_tracker/tools/app_booking_test.php
+      - name: The numbers in Reports
+        run: docker exec web php /var/www/html/phone_tracker/tools/reports_test.php
 
       # Each failed check is written as an error note, which shows on the pull request
       # without opening the log.
@@ -144,6 +156,16 @@ jobs:
           [ "$line" = 401 ] || [ "$line" = 403 ] || fail "Changing the route line distances without signing in: expected 401 or 403, got $line"
           pass=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" -d '{"token":"x","gate":"Main Gate","kind":"let_through"}' "$base/scan_gate_pass.php")
           [ "$pass" = 401 ] || [ "$pass" = 403 ] || fail "Letting a visitor through a gate without signing in: expected 401 or 403, got $pass"
+
+          # People to visit, who is inside, and the reports are for signed-in staff only.
+          for endpoint in office_people.php inside_visits.php admin_report.php; do
+            code=$(status "$base/$endpoint")
+            [ "$code" = 401 ] || [ "$code" = 403 ] || fail "$endpoint without signing in: expected 401 or 403, got $code"
+          done
+          # What the report files are made with: the PDF maker, and the letters in them.
+          for file in assets/vendor/jspdf-4.2.1.umd.min.js assets/fonts/Poppins-Regular.ttf assets/fonts/Poppins-SemiBold.ttf assets/fonts/Poppins-Bold.ttf; do
+            expect "$file" "$(status "$base/$file")" 200
+          done
 
           # The published password "password" no longer works; the chosen one asks for a new password.
           jar=$(mktemp)
@@ -225,14 +247,24 @@ jobs:
           reply=$(signup "$school" "{\"email\":\"$school\",\"full_name\":\"CI School Visitor\",\"password\":\"Ci-Visitor-Pass-1\",\"tracking_consent\":true,\"consent_version\":\"terms-privacy-v4\"}")
           contains "$reply" '"role":"visitor"' || fail "A school email could not sign up as a visitor: ${reply:0:300}"
 
+          # These two offices are open at every hour here, so a walk-in works whenever this runs.
+          docker exec db mariadb -uisatu -pisatu-secret app -e "INSERT INTO office_availability_rules (office_code, day_of_week, start_time, end_time) SELECT o.code, d.n, '00:00:00', '23:59:59' FROM offices o, (SELECT 1 AS n UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5 UNION SELECT 6 UNION SELECT 7) d WHERE o.code IN ('IT', 'TECH_SUPPORT')"
+          walk_in() { send -H "Authorization: Bearer $token" -d "{\"visit_type\":\"walk_in\",\"office_code\":\"$1\",\"purpose\":\"Inquiry\",\"subject\":\"Server check\",\"device_name\":\"CI phone\",\"location_consent\":{\"granted\":true,\"version\":\"location-v1\"}}" "$api/appointments.php"; }
+
+          # What the booking steps show for an office: its people, and what a walk-in gets now.
+          reply=$(send -H "Authorization: Bearer $token" "$api/booking_options.php?office_code=IT")
+          contains "$reply" '"walk_in":{' || fail "booking_options.php did not say what a walk-in gets: ${reply:0:300}"
+
           # 10:00 on the next weekday, Philippine time, when the offices take appointments.
           day=1
           while [ "$(TZ=Asia/Manila date -d "+$day day" +%u)" -gt 5 ]; do day=$((day + 1)); done
           start=$(TZ=Asia/Manila date -d "+$day day" '+%Y-%m-%d 10:00:00')
-          for type in appointment walk_in; do
-            reply=$(send -H "Authorization: Bearer $token" -d "{\"visit_type\":\"$type\",\"office_code\":\"IT\",\"purpose\":\"Inquiry\",\"subject\":\"Server check\",\"scheduled_start_at\":\"$start\",\"device_name\":\"CI phone\",\"location_consent\":{\"granted\":true,\"version\":\"location-v1\"}}" "$api/appointments.php")
-            contains "$reply" '"success":true' || fail "Creating a $type from the app failed: ${reply:0:300}"
-          done
+          reply=$(send -H "Authorization: Bearer $token" -d "{\"visit_type\":\"appointment\",\"office_code\":\"IT\",\"purpose\":\"Inquiry\",\"subject\":\"Server check\",\"scheduled_start_at\":\"$start\",\"device_name\":\"CI phone\",\"location_consent\":{\"granted\":true,\"version\":\"location-v1\"}}" "$api/appointments.php")
+          contains "$reply" '"success":true' || fail "Creating an appointment from the app failed: ${reply:0:300}"
+          # A walk-in answers with the office time it keeps (PEOPLE_AND_WALKINS.md).
+          reply=$(walk_in IT)
+          contains "$reply" '"success":true' || fail "Creating a walk_in from the app failed: ${reply:0:300}"
+          contains "$reply" '"walk_in_time":{' || fail "The walk-in reply had no walk_in_time: ${reply:0:600}"
           id=$(sed -n 's/.*"appointment":{"id":\([0-9]*\).*/\1/p' <<< "$reply")
           [ -n "$id" ] || fail "The walk-in reply had no appointment id: ${reply:0:300}"
           reply=$(send -H "Authorization: Bearer $token" "$api/campus_map.php?appointment_id=$id")
@@ -240,14 +272,18 @@ jobs:
           # How far from the line the app keeps the arrow on it: the defaults until an admin changes them.
           contains "$reply" '"route_line":{"snap_meters":15,"weak_gps_meters":25}' || fail "campus_map.php did not answer with route_line 15 and 25: ${reply:0:400}"
 
-
           # Visitors only see an office that has someone to answer it.
           docker exec db mariadb -uisatu -pisatu-secret app -e "INSERT INTO app_users (username, password_hash, display_name, role, office_code) VALUES ('ci_tech_support', 'not-a-password', 'CI Tech Support', 'offices', 'TECH_SUPPORT')"
 
           # An office with a recorded route but no pin (Tech Support on the starting map) is
           # found where its route ends, and the route's named start is offered as a gate.
           docker exec db mariadb -uisatu -pisatu-secret app -e "INSERT INTO campus_routes (office_code, name, start_label, method, points_json, point_count, distance_meters) VALUES ('TECH_SUPPORT', 'Back Gate to Tech Support', 'Back Gate', 'drawn', '[[10.71700,122.55500],[10.71740,122.55530]]', 2, 55)"
-          reply=$(send -H "Authorization: Bearer $token" -d "{\"visit_type\":\"walk_in\",\"office_code\":\"TECH_SUPPORT\",\"purpose\":\"Inquiry\",\"subject\":\"Server check\",\"device_name\":\"CI phone\",\"location_consent\":{\"granted\":true,\"version\":\"location-v1\"}}" "$api/appointments.php")
+          # One walk-in at a time: the next one waits until this one is used or cancelled.
+          reply=$(walk_in TECH_SUPPORT)
+          contains "$reply" 'You already have a walk-in' || fail "A second walk-in was not refused while the first one waits: ${reply:0:300}"
+          reply=$(send -H "Authorization: Bearer $token" -d "{\"appointment_id\":$id}" "$api/appointment_cancel.php")
+          contains "$reply" '"success":true' || fail "Cancelling the walk-in failed: ${reply:0:300}"
+          reply=$(walk_in TECH_SUPPORT)
           contains "$reply" '"success":true' || fail "Creating a walk-in to Tech Support failed: ${reply:0:300}"
           id=$(sed -n 's/.*"appointment":{"id":\([0-9]*\).*/\1/p' <<< "$reply")
           reply=$(send -H "Authorization: Bearer $token" "$api/campus_map.php?appointment_id=$id")
@@ -284,6 +320,13 @@ jobs:
           # Only the office ends a meeting: the stop is still in progress.
           status=$(docker exec db mariadb -uisatu -pisatu-secret app -N -e "SELECT status FROM appointments WHERE id = $id")
           [ "$status" = "checked_in" ] || fail "Saying the meeting was over changed the stop to $status"
+          # Inside, the visitor adds an office to the same visit: no new pass and no other scan (ONE_VISIT.md).
+          reply=$(send -H "Authorization: Bearer $token" "$api/running_visit.php")
+          contains "$reply" '"can_add":true' || fail "running_visit.php did not answer with the visit on campus: ${reply:0:400}"
+          reply=$(send -H "Authorization: Bearer $token" -d "{\"action\":\"add\",\"office_code\":\"IT\",\"how\":\"go\",\"purpose\":\"Inquiry\",\"subject\":\"Server check\"}" "$api/running_visit.php")
+          contains "$reply" '"added_id":' || fail "Adding an office while inside failed: ${reply:0:400}"
+          offices=$(docker exec db mariadb -uisatu -pisatu-secret app -N -e "SELECT COUNT(*) FROM appointments WHERE status = 'checked_in' AND visit_id = (SELECT visit_id FROM appointments WHERE id = $id)")
+          [ "$offices" = 2 ] || fail "The visit has $offices offices after adding one, not 2"
 
       - name: Startup log
         if: always()

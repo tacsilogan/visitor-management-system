@@ -1,36 +1,43 @@
 <?php
 
 /**
- * Resolves an analytics period (today, week, month, quarter) to its start time and "now".
+ * Resolves a report period to its start and end. "last" is last month; "dates" is from $from to $to
+ * ("2026-12-01"), both days included and never after now. Anything unknown means this month.
  * Call date_default_timezone_set() before this so the boundaries match the local clock.
  *
- * @return array{0: string, 1: DateTimeImmutable, 2: DateTimeImmutable} period, start, now
+ * @return array{0: string, 1: DateTimeImmutable, 2: DateTimeImmutable} period, start, end
  */
-function analytics_period_range(string $requested): array
+function analytics_period_range(string $requested, string $from = "", string $to = "", ?DateTimeImmutable $now = null): array
 {
-    $allowedPeriods = ["today", "week", "month", "quarter"];
+    $now = $now ?? new DateTimeImmutable("now");
     $period = strtolower(trim($requested));
-    if (!in_array($period, $allowedPeriods, true)) {
-        $period = "month";
+    if ($period === "dates") {
+        $first = analytics_date($from);
+        $last = analytics_date($to);
+        if ($first && $last && $first <= $last && $first <= $now) {
+            return ["dates", $first, min($last->setTime(23, 59, 59), $now)];
+        }
     }
-
-    $now = new DateTimeImmutable("now");
     switch ($period) {
         case "today":
-            $start = $now->setTime(0, 0, 0);
-            break;
+            return [$period, $now->setTime(0, 0, 0), $now];
         case "week":
-            $start = $now->modify("monday this week")->setTime(0, 0, 0);
-            break;
+            return [$period, $now->modify("monday this week")->setTime(0, 0, 0), $now];
+        case "last":
+            $start = $now->modify("first day of last month")->setTime(0, 0, 0);
+            return [$period, $start, $start->modify("last day of this month")->setTime(23, 59, 59)];
         case "quarter":
             $quarterMonth = ((int) floor(((int) $now->format("n") - 1) / 3) * 3) + 1;
-            $start = $now->setDate((int) $now->format("Y"), $quarterMonth, 1)->setTime(0, 0, 0);
-            break;
-        case "month":
+            return [$period, $now->setDate((int) $now->format("Y"), $quarterMonth, 1)->setTime(0, 0, 0), $now];
         default:
-            $start = $now->modify("first day of this month")->setTime(0, 0, 0);
-            break;
+            return ["month", $now->modify("first day of this month")->setTime(0, 0, 0), $now];
     }
+}
 
-    return [$period, $start, $now];
+/** "2026-12-01" as that day at midnight, or null when it isn't a real date. */
+function analytics_date(string $value): ?DateTimeImmutable
+{
+    $value = trim($value);
+    $date = DateTimeImmutable::createFromFormat("!Y-m-d", $value);
+    return $date && $date->format("Y-m-d") === $value ? $date : null;
 }

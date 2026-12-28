@@ -3,6 +3,8 @@ header("Content-Type: application/json; charset=utf-8");
 require_once __DIR__ . "/session_bootstrap.php";
 require_once __DIR__ . "/db.php";
 require_once __DIR__ . "/office_availability_service.php";
+require_once __DIR__ . "/office_people_service.php";
+require_once __DIR__ . "/walk_in_service.php";
 
 if ($_SERVER["REQUEST_METHOD"] !== "POST") {
     http_response_code(405);
@@ -39,6 +41,12 @@ try {
     $defaultDuration = max(15, (int) $settings["slot_duration_minutes"]);
     $slots = [];
     $seenStarts = [];
+    // The person the visit is for has to be in, too.
+    $forWhom = $conn->prepare("SELECT id" . office_people_columns($conn) . " FROM appointments WHERE id = ? AND office_code = ? LIMIT 1");
+    $forWhom->bind_param("is", $appointmentId, $officeCode);
+    $forWhom->execute();
+    $person = office_person_load($conn, (int) ($forWhom->get_result()->fetch_assoc()["person_id"] ?? 0));
+    $forWhom->close();
     foreach ($rawSlots as $rawSlot) {
         $startRaw = is_array($rawSlot) ? (string) ($rawSlot["start"] ?? "") : (string) $rawSlot;
         $endRaw = is_array($rawSlot) ? (string) ($rawSlot["end"] ?? "") : "";
@@ -55,6 +63,10 @@ try {
         $availability = office_availability_check($conn, $officeCode, $start, $end, $appointmentId);
         if (!$availability["available"]) {
             throw new RuntimeException($start->format("M j, Y g:i A") . ": " . $availability["message"]);
+        }
+        $personReason = $person ? office_person_time_reason($conn, $person, $start, $end, $appointmentId) : null;
+        if ($personReason !== null) {
+            throw new RuntimeException($start->format("M j, Y g:i A") . ": " . $personReason);
         }
         $slots[] = [$start, $end];
     }
@@ -73,6 +85,7 @@ try {
     }
 
     $conn->begin_transaction();
+    office_times_lock($conn, [$officeCode]);
     $lookup = $conn->prepare(
         "SELECT id, visitor_user_id, visitor_full_name, status, scheduled_start_at, visit_type
          FROM appointments WHERE id = ? AND office_code = ? FOR UPDATE"
@@ -83,6 +96,9 @@ try {
     $lookup->close();
     if (!$appointment) {
         throw new RuntimeException("Appointment not found for this office");
+    }
+    if ((int) $appointment["visitor_user_id"] <= 0) {
+        throw new RuntimeException("This visitor has no app to choose a time in. Approve or decline, and tell them.");
     }
     // An approved appointment can also be moved when the office can no longer keep the
     // agreed time. Its QR pass is withdrawn until the visitor accepts a new time.

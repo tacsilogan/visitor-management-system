@@ -68,7 +68,12 @@ if (!$hasConsent) {
     api_fail("Location consent has been withdrawn", 409);
 }
 $checkedInAt = strtotime((string) $session["checked_in_at"]);
-$latestAllowed = $appointmentStatus === "completed" && $completedAt ? $completedAt : time() + 300;
+// Out for now (ONE_VISIT.md): like after the visit, nothing recorded since then is stored, also when
+// the phone only sends it after they came back.
+$pausedAt = !empty($window["paused_at"]) ? strtotime((string) $window["paused_at"]) : null;
+$timesOut = array_merge(...array_values(visit_times_out($conn, (string) $session["checked_in_at"], (int) $session["appointment_id"])));
+$stopped = $pausedAt !== null || $appointmentStatus === "completed";
+$latestAllowed = $pausedAt ?? ($appointmentStatus === "completed" && $completedAt ? $completedAt : time() + 300);
 $validated = [];
 $errors = [];
 $afterVisit = 0;
@@ -90,9 +95,11 @@ foreach ($points as $index => $point) {
         $errors[(string) $index] = "Coordinates are invalid";
     } elseif ($accuracy !== null && (!is_numeric($accuracy) || (float) $accuracy < 0 || (float) $accuracy > 10000)) {
         $errors[(string) $index] = "Accuracy is invalid";
-    } elseif ($appointmentStatus === "completed" && $captured && $captured > $latestAllowed) {
-        // Recorded after the visit ended (checked out or left campus): never stored.
+    } elseif ($stopped && $captured && $captured > $latestAllowed) {
+        // Recorded after the visit ended (checked out or left campus), or while out for now: never stored.
         $afterVisit++;
+    } elseif ($captured && array_filter($timesOut, fn (array $out): bool => $captured > $out[0] && $captured < $out[1])) {
+        continue;
     } elseif (!$captured || $captured < $checkedInAt || $captured > $latestAllowed) {
         $errors[(string) $index] = "captured_at is outside the active visit";
     } else {
@@ -110,7 +117,7 @@ if ($errors) {
 }
 if (!$validated && $afterVisit > 0) {
     // 409 tells the app to stop tracking instead of retrying.
-    api_fail("This visit has ended, so location sharing has stopped.", 409);
+    api_fail($pausedAt !== null ? "You're out for now, so nothing is shared." : "This visit has ended, so location sharing has stopped.", 409);
 }
 
 // Privacy: a position outside the campus boundary is never stored. It only tells the
@@ -181,12 +188,12 @@ try {
     api_fail("Could not save the location batch", 500);
 }
 
-// A confirmed campus exit ends the visit, as the app promises the visitor. The next
-// upload is then refused and the app stops tracking.
+// A confirmed campus exit ends the visit, as the app promises the visitor, or with an office later
+// today they are out for now. The next upload is then refused and the app stops tracking.
 $visitEnded = false;
-if (presence_exit_confirmed($presence)) {
+if ($pausedAt === null && presence_exit_confirmed($presence)) {
     try {
-        $visitEnded = (bool) gate_checkout($conn, $appointmentId, null, "left_campus", (string) $presence["outside_since"]);
+        $visitEnded = visit_left_campus($conn, $appointmentId, (string) $presence["outside_since"]);
     } catch (Throwable $error) {
         error_log("Campus-exit check-out failed for appointment {$appointmentId}: " . $error->getMessage());
     }

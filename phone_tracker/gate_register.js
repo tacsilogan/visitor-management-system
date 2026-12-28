@@ -7,10 +7,11 @@
  * The people with the visitor (GROUP_VISITS.md) are added one by one: each person's name as on
  * their ID, whether they are 18 or older, and for adults the ID they showed.
  *
- *   GateRegister.open({ onRegistered: function (visit) { … } });
+ *   GateRegister.open({ gate: "New Site Gate", onRegistered: function (visit, message) { … } });
  *
+ * gate: the one the guard stands at (an office at the other site keeps their time longer).
  * visit: appointment_id, registration_code, visitor_full_name, office_code, office_label, checked_in_at,
- * people_count.
+ * people_count, time ({start, kept_until} or null: ONE_VISIT.md). message says it in words.
  * Needs dialogs.js and auth.js (which adds the sign-in safety token to the request).
  */
 (function () {
@@ -22,6 +23,7 @@
     let idTypes = [];
     let people = [];
     let onRegistered = null;
+    let gate = "";
     let busy = false;
 
     function esc(text) {
@@ -252,7 +254,7 @@
     }
 
     async function loadOptions() {
-        const response = await fetch("gate_options.php", { credentials: "same-origin", cache: "no-store" });
+        const response = await fetch("gate_options.php?gate=" + encodeURIComponent(gate), { credentials: "same-origin", cache: "no-store" });
         if (response.status === 401) {
             window.location.href = "login.html";
             throw new Error("Not authenticated");
@@ -281,6 +283,7 @@
     }
 
     async function open(options) {
+        gate = (options && options.gate) || "";
         onRegistered = options && typeof options.onRegistered === "function" ? options.onRegistered : null;
         dialog = dialog || build();
         reset();
@@ -296,7 +299,7 @@
             fillSelect(byId("gateIdType"), data.id_types || [], "Choose the ID");
             fillSelect(byId("gatePurpose"), data.purposes || [], "Choose the purpose");
             fillSelect(byId("gateOffice"), offices.map(function (office) {
-                return { value: office.code, label: office.can_register ? office.name : office.name + " (not taking visitors now)" };
+                return { value: office.code, label: office.can_register ? office.name : office.name + " (" + office.line.charAt(0).toLowerCase() + office.line.slice(1) + ")" };
             }), offices.length ? "Choose the office" : "No office has Office Personnel");
             byId("gateNoticeText").textContent = "“" + ((data.notice && data.notice.text) || "") + "”";
             byId("gateSubmitBtn").disabled = offices.length === 0;
@@ -393,7 +396,7 @@
                 method: "POST",
                 credentials: "same-origin",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(values),
+                body: JSON.stringify(Object.assign({ gate: gate }, values)),
             });
             if (response.status === 401) {
                 window.location.href = "login.html";

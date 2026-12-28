@@ -216,13 +216,12 @@ fun formatVisitStart(start: String): String {
     return "${formatDayLabel(from.toLocalDate())}, from ${clockTime(from)}"
 }
 
-/** When a visit is: its time slot, or for a walk-in how long its pass lasts. */
-fun visitTimeText(appointment: AppointmentDto): String =
-    if (appointment.visitType == "walk_in") {
-        "Walk-in · until ${formatTimeOfDay(appointment.scheduledEndAt)}"
-    } else {
-        formatVisitTime(appointment.scheduledStartAt, appointment.scheduledEndAt)
-    }
+/** When a visit is: its time slot, or for a walk-in the time it has, if any. */
+fun visitTimeText(appointment: AppointmentDto): String {
+    if (appointment.visitType != "walk_in") return formatVisitTime(appointment.scheduledStartAt, appointment.scheduledEndAt)
+    val start = appointment.walkInTime?.start ?: return "Walk-in, no set time"
+    return "Walk-in, ${formatTimeOfDay(start)}"
+}
 
 /** "under a minute", "25 min", "2 h", or "1 h 41 min". */
 fun formatDuration(millis: Long): String {
@@ -295,10 +294,12 @@ fun statusLabel(status: String): String = when (status) {
 fun DetailScaffold(
     title: String,
     onBack: () -> Unit,
+    bottomBar: @Composable () -> Unit = {},
     content: @Composable (Modifier) -> Unit,
 ) {
     Scaffold(
         containerColor = AppBackground,
+        bottomBar = bottomBar,
         topBar = {
             NavyTopBar(
                 title = { Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -328,3 +329,12 @@ fun MessageCard(message: String, error: Boolean, onDismiss: () -> Unit) {
         }
     }
 }
+
+private val officeWord = Regex("\\b(office|hub|center|centre|library)$", RegexOption.IGNORE_CASE)
+
+/** "the Cashier Office", but "CCI IT" as it is, like the website's texts. */
+fun theOffice(name: String): String = if (officeWord.containsMatchIn(name.trim())) "the ${name.trim()}" else name.trim()
+
+/** The second button of a screen: a blue text, so it doesn't look switched off. */
+@Composable
+internal fun blueOutline() = ButtonDefaults.outlinedButtonColors(contentColor = IsatuBlue)

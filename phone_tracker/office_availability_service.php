@@ -43,6 +43,36 @@ function office_availability_get_settings(mysqli $conn, string $officeCode): arr
     ];
 }
 
+/** Whether walk_in_times_migration.sql has been imported. */
+function office_walk_in_times_ready(mysqli $conn): bool
+{
+    static $ready = null;
+    if ($ready === null) {
+        $column = $conn->query("SHOW COLUMNS FROM appointments LIKE 'time_after_scan'");
+        $ready = $column && $column->num_rows > 0;
+    }
+    return $ready;
+}
+
+/**
+ * SQL condition: the visit in [$alias] takes office time between a start and an end. It has four
+ * placeholders, in this order: end, start, end, start.
+ *
+ * A booking takes its scheduled time. A walk-in takes only the time it was given, while that is
+ * kept or sure: its pass window says nothing about the office's time (PEOPLE_AND_WALKINS.md).
+ */
+function office_time_used_sql(mysqli $conn, string $alias): string
+{
+    $live = "{$alias}.status IN ('pending_approval', 'reschedule_proposed', 'approved', 'checked_in')";
+    if (!office_walk_in_times_ready($conn)) {
+        return "({$live} AND {$alias}.scheduled_start_at < ? AND {$alias}.scheduled_end_at > ? AND ? IS NOT NULL AND ? IS NOT NULL)";
+    }
+    return "({$live} AND {$alias}.time_lost_at IS NULL AND ("
+        . "({$alias}.visit_type <> 'walk_in' AND {$alias}.scheduled_start_at < ? AND {$alias}.scheduled_end_at > ?)"
+        . " OR ({$alias}.visit_type = 'walk_in' AND {$alias}.time_start_at < ? AND {$alias}.time_end_at > ?"
+        . " AND ({$alias}.time_kept_until IS NULL OR {$alias}.time_kept_until > NOW()))))";
+}
+
 /**
  * @return array{available:bool,message:string,capacity:int,used:int,remaining:int,source:string}
  */
@@ -187,14 +217,11 @@ function office_availability_check(
     $used = 0;
     $appointments = $conn->prepare(
         "SELECT COUNT(*) AS total
-         FROM appointments
-         WHERE office_code = ?
-           AND status IN ('pending_approval', 'reschedule_proposed', 'approved', 'checked_in')
-           AND scheduled_start_at < ? AND scheduled_end_at > ?
-           AND id <> ?"
+         FROM appointments a
+         WHERE a.office_code = ? AND a.id <> ? AND " . office_time_used_sql($conn, "a")
     );
     if ($appointments) {
-        $appointments->bind_param("sssi", $officeCode, $endSql, $startSql, $excludeAppointmentId);
+        $appointments->bind_param("sissss", $officeCode, $excludeAppointmentId, $endSql, $startSql, $endSql, $startSql);
         $appointments->execute();
         $used += (int) ($appointments->get_result()->fetch_assoc()["total"] ?? 0);
         $appointments->close();
@@ -248,7 +275,7 @@ const OFFICE_MAX_BREAKS_PER_DAY = 4;
 const OFFICE_BREAK_LABEL_MAX = 60;
 const OFFICE_DEFAULT_BREAK_LABEL = "Break";
 /** A walk-in pass lasts an hour, so one may be created this long before an office opens again. */
-const OFFICE_WALK_IN_LEAD_MINUTES = 30;
+const OFFICE_WALK_IN_LEAD_MINUTES = 60;
 
 /** "08:30" or "08:30:00" as minutes after midnight, or null when it is not a time of day. */
 function office_time_minutes(string $value): ?int
@@ -658,11 +685,14 @@ function office_break_message(mysqli $conn, string $officeCode, DateTimeInterfac
 }
 
 /**
- * @return array{state:string, label:string, until:?string, next:?string, pause_id:?int}
+ * opens_at is when visitors can come in again: the end of a break, or the first open time after a
+ * pause. Null while the office is open, or when it isn't known.
+ *
+ * @return array{state:string, label:string, until:?string, next:?string, pause_id:?int, opens_at:?string}
  */
-function office_state(string $state, string $label, ?string $until, ?string $next = null, ?int $pauseId = null): array
+function office_state(string $state, string $label, ?string $until, ?string $next = null, ?int $pauseId = null, ?string $opensAt = null): array
 {
-    return ["state" => $state, "label" => $label, "until" => $until, "next" => $next, "pause_id" => $pauseId];
+    return ["state" => $state, "label" => $label, "until" => $until, "next" => $next, "pause_id" => $pauseId, "opens_at" => $opensAt];
 }
 
 /**
@@ -678,7 +708,7 @@ function office_state(string $state, string $label, ?string $until, ?string $nex
  * @param array<int, list<array{0:int,1:int}>> $windowsByDay office_windows_by_day()
  * @param array<int, list<array{start:int,end:int,label:string}>> $breaksByDay office_breaks_by_day()
  * @param list<array> $exceptions posted changes that end after [$now], newest first
- * @return array{state:string, label:string, until:?string, next:?string, pause_id:?int}
+ * @return array{state:string, label:string, until:?string, next:?string, pause_id:?int, opens_at:?string}
  */
 function office_open_state_at(DateTimeImmutable $now, array $settings, array $windowsByDay, array $breaksByDay, array $exceptions): array
 {
@@ -695,16 +725,17 @@ function office_open_state_at(DateTimeImmutable $now, array $settings, array $wi
         if ($starts <= $stamp && $stamp < $ends) {
             $reason = trim((string) ($exception["reason"] ?? ""));
             $until = date("Y-m-d H:i:s", $ends);
+            $opensAt = $windowsByDay ? office_next_opening($now, $windowsByDay, $exceptions) : $until;
             if ((int) $exception["is_available"]) {
                 return office_state("open", $reason !== "" ? $reason : "Extra visitor hours", $until);
             }
             if (!empty($exception["campus_closure_id"])) {
                 // The whole campus is closed: only an administrator reopens it, so there is no Resume.
-                $state = office_state("paused", $reason !== "" ? $reason : "Campus closed", $until);
+                $state = office_state("paused", $reason !== "" ? $reason : "Campus closed", $until, null, null, $opensAt);
                 $state["campus_closed"] = true;
                 return $state;
             }
-            return office_state("paused", $reason !== "" ? $reason : "Office unavailable", $until, null, (int) $exception["id"]);
+            return office_state("paused", $reason !== "" ? $reason : "Office unavailable", $until, null, (int) $exception["id"], $opensAt);
         }
     }
     if (!$windowsByDay) {
@@ -736,15 +767,15 @@ function office_open_state_at(DateTimeImmutable $now, array $settings, array $wi
     $opensAt = office_next_opening($now, $windowsByDay, $exceptions);
     foreach ($breaks as $break) {
         if ($break["start"] <= $minute && $minute < $break["end"]) {
-            return office_state("break", $break["label"], $opensAt);
+            return office_state("break", $break["label"], $opensAt, null, null, $opensAt);
         }
     }
     $first = $today[0][0] ?? null;
     $last = $today ? $today[count($today) - 1][1] : null;
     if ($first !== null && $first < $minute && $minute < $last) {
-        return office_state("break", OFFICE_DEFAULT_BREAK_LABEL, $opensAt);
+        return office_state("break", OFFICE_DEFAULT_BREAK_LABEL, $opensAt, null, null, $opensAt);
     }
-    return office_state("closed", "Closed", $opensAt);
+    return office_state("closed", "Closed", $opensAt, null, null, $opensAt);
 }
 
 /** [$minutes] after midnight on [$now]'s date, as "Y-m-d H:i:s". */
@@ -843,34 +874,28 @@ function office_state_message(array $state, string $officeName, DateTimeImmutabl
 }
 
 /**
- * Why a walk-in pass to the office can't be created at [$now], or null when it can. A pass
- * lasts an hour, so one may be created up to OFFICE_WALK_IN_LEAD_MINUTES before the office
- * opens again after a break or in the morning.
+ * Why nobody can walk in to the office at [$now], or null when they can (walk_in_service.php).
+ *
+ * A walk-in is possible while the office is open, and also when it is on a break or paused and
+ * opens again today: the visitor is told they have no set time, or gets the first one after it.
+ * It isn't possible when the office isn't taking visitors, or stays closed for the next
+ * OFFICE_WALK_IN_LEAD_MINUTES.
  */
 function office_walk_in_block_reason_for(array $state, string $officeName, DateTimeImmutable $now): ?string
 {
     if ($state["state"] === "open") {
         return null;
     }
-    $until = $state["until"];
-    if (in_array($state["state"], ["break", "closed"], true) && $until !== null
-        && strtotime($until) - $now->getTimestamp() <= OFFICE_WALK_IN_LEAD_MINUTES * 60) {
-        return null;
+    $opensAt = $state["opens_at"] ?? null;
+    if ($opensAt !== null && empty($state["campus_closed"])) {
+        $minutes = (strtotime($opensAt) - $now->getTimestamp()) / 60;
+        $today = substr($opensAt, 0, 10) === $now->format("Y-m-d");
+        if ($state["state"] === "closed" ? $minutes <= OFFICE_WALK_IN_LEAD_MINUTES : ($today && $state["state"] !== "not_accepting")) {
+            return null;
+        }
     }
     $message = office_state_message($state, $officeName, $now);
-    if ($state["state"] === "break" && $until !== null) {
-        $from = (new DateTimeImmutable($until))->modify("-" . OFFICE_WALK_IN_LEAD_MINUTES . " minutes");
-        return "{$message} You can create a walk-in pass from {$from->format("g:i A")}, or book an appointment for later.";
-    }
-    if ($state["state"] === "closed") {
-        return "{$message} You can book an appointment for later.";
-    }
-    return $message;
-}
-
-function office_walk_in_block_reason(mysqli $conn, string $officeCode, string $officeName, DateTimeImmutable $now): ?string
-{
-    return office_walk_in_block_reason_for(office_open_state($conn, $officeCode, $now), $officeName, $now);
+    return $state["state"] === "not_accepting" ? $message : "{$message} You can book an appointment for later.";
 }
 
 /**
@@ -998,68 +1023,215 @@ function office_free_slots(
     DateTimeImmutable $earliest,
     int $excludeAppointmentId = 0
 ): array {
-    $settings = office_availability_get_settings($conn, $officeCode);
+    $book = office_times_load($conn, $officeCode, $date, $date, $excludeAppointmentId);
+    $slots = [];
+    foreach (office_times_day($book, $date->format("Y-m-d")) as $slot) {
+        if ($slot["free"] && $slot["start"] >= $earliest->format("Y-m-d H:i:s")) {
+            $slots[] = [
+                "scheduled_start_at" => $slot["start"],
+                "scheduled_end_at" => $slot["end"],
+                "remaining_capacity" => $slot["remaining"],
+            ];
+        }
+    }
+    return $slots;
+}
+
+/*
+ * The office's times over one or more days, with everything read once. The rules are those of
+ * office_availability_check(), which still has the last word when a visit is saved;
+ * tools/office_times_test.php checks that the two agree.
+ */
+
+/** Reads an office's hours, posted changes and taken times from [$from]'s day to [$to]'s day. */
+function office_times_load(
+    mysqli $conn,
+    string $officeCode,
+    DateTimeImmutable $from,
+    DateTimeImmutable $to,
+    int $excludeAppointmentId = 0
+): array {
+    $startSql = $from->format("Y-m-d") . " 00:00:00";
+    $endSql = $to->modify("+1 day")->format("Y-m-d") . " 00:00:00";
+
+    $rules = [];
+    $stmt = $conn->prepare(
+        "SELECT day_of_week, start_time, end_time, capacity_override FROM office_availability_rules
+         WHERE office_code = ? AND is_active = 1 ORDER BY day_of_week ASC, start_time ASC"
+    );
+    $stmt->bind_param("s", $officeCode);
+    $stmt->execute();
+    foreach ($stmt->get_result()->fetch_all(MYSQLI_ASSOC) as $row) {
+        $rules[(int) $row["day_of_week"]][] = [
+            "from" => substr((string) $row["start_time"], 0, 8),
+            "to" => substr((string) $row["end_time"], 0, 8),
+            "capacity" => $row["capacity_override"] !== null ? max(1, (int) $row["capacity_override"]) : null,
+        ];
+    }
+    $stmt->close();
+
+    $changes = [];
+    $stmt = $conn->prepare(
+        "SELECT starts_at, ends_at, is_available, capacity_override, reason FROM office_availability_exceptions
+         WHERE office_code = ? AND starts_at < ? AND ends_at > ? ORDER BY id DESC"
+    );
+    $stmt->bind_param("sss", $officeCode, $endSql, $startSql);
+    $stmt->execute();
+    foreach ($stmt->get_result()->fetch_all(MYSQLI_ASSOC) as $row) {
+        $changes[] = [
+            "start" => (string) $row["starts_at"],
+            "end" => (string) $row["ends_at"],
+            "open" => (bool) (int) $row["is_available"],
+            "capacity" => $row["capacity_override"] !== null ? max(1, (int) $row["capacity_override"]) : null,
+            "reason" => trim((string) $row["reason"]),
+        ];
+    }
+    $stmt->close();
+
+    $person = "NULL";
+    if ($conn->query("SHOW COLUMNS FROM appointments LIKE 'person_id'")->num_rows > 0) {
+        $person = "a.person_id";
+    }
+    $timed = office_walk_in_times_ready($conn);
+    $start = $timed ? "IF(a.visit_type = 'walk_in', a.time_start_at, a.scheduled_start_at)" : "a.scheduled_start_at";
+    $end = $timed ? "IF(a.visit_type = 'walk_in', a.time_end_at, a.scheduled_end_at)" : "a.scheduled_end_at";
+    $stmt = $conn->prepare(
+        "SELECT {$person} AS person_id, {$start} AS starts_at, {$end} AS ends_at FROM appointments a
+         WHERE a.office_code = ? AND a.id <> ? AND " . office_time_used_sql($conn, "a") . "
+         UNION ALL
+         SELECT {$person}, s.scheduled_start_at, s.scheduled_end_at
+         FROM appointment_reschedule_slots s
+         INNER JOIN appointment_reschedule_proposals p ON p.id = s.proposal_id AND p.status = 'pending'
+         INNER JOIN appointments a ON a.id = p.appointment_id
+         WHERE a.office_code = ? AND a.id <> ? AND s.scheduled_start_at < ? AND s.scheduled_end_at > ?"
+    );
+    $stmt->bind_param(
+        "sissss" . "siss",
+        $officeCode, $excludeAppointmentId, $endSql, $startSql, $endSql, $startSql,
+        $officeCode, $excludeAppointmentId, $endSql, $startSql
+    );
+    $stmt->execute();
+    $taken = [];
+    foreach ($stmt->get_result()->fetch_all(MYSQLI_ASSOC) as $row) {
+        $taken[] = [
+            "start" => (string) $row["starts_at"],
+            "end" => (string) $row["ends_at"],
+            "person_id" => $row["person_id"] !== null ? (int) $row["person_id"] : null,
+        ];
+    }
+    $stmt->close();
+
+    return [
+        "settings" => office_availability_get_settings($conn, $officeCode),
+        "rules" => $rules,
+        "changes" => $changes,
+        "taken" => $taken,
+    ];
+}
+
+/**
+ * Every time the office offers on [$date] ("Y-m-d"), free or not, in order. With a [$person]
+ * (office_person_from_row) a time is free only when that person can also take it.
+ *
+ * why is "" for a free time, or "full", "person_out" (their own hours) or "person_busy".
+ *
+ * @return list<array{start:string, end:string, capacity:int, used:int, remaining:int, free:bool, why:string}>
+ */
+function office_times_day(array $book, string $date, ?array $person = null): array
+{
+    $settings = $book["settings"];
     if (!(int) $settings["accepting_visitors"]) {
         return [];
     }
-    $duration = max(15, (int) $settings["slot_duration_minutes"]);
-    $dateText = $date->format("Y-m-d");
-    $day = (int) $date->format("N");
+    $length = max(15, (int) $settings["slot_duration_minutes"]) * 60;
+    $usual = max(1, (int) $settings["maximum_visitors_per_slot"]);
+    $midnight = (int) strtotime($date . " 00:00:00");
+    $today = $book["rules"][(int) date("N", $midnight)] ?? [];
 
-    $windows = [];
-    $rule = $conn->prepare(
-        "SELECT start_time, end_time FROM office_availability_rules
-         WHERE office_code = ? AND day_of_week = ? AND is_active = 1 ORDER BY start_time"
-    );
-    $rule->bind_param("si", $officeCode, $day);
-    $rule->execute();
-    foreach ($rule->get_result()->fetch_all(MYSQLI_ASSOC) as $row) {
-        $windows[] = [substr((string) $row["start_time"], 0, 5), substr((string) $row["end_time"], 0, 5)];
+    $windows = array_map(fn (array $rule): array => [
+        (int) strtotime("{$date} {$rule["from"]}"), (int) strtotime("{$date} {$rule["to"]}"),
+    ], $today);
+    if (!$book["rules"]) {
+        // No weekly hours saved yet: the usual office day.
+        $windows[] = [$midnight + 8 * 3600, $midnight + 17 * 3600];
     }
-    $rule->close();
-    if (!$windows) {
-        $count = $conn->prepare("SELECT COUNT(*) FROM office_availability_rules WHERE office_code = ? AND is_active = 1");
-        $count->bind_param("s", $officeCode);
-        $count->execute();
-        $hasRules = (int) $count->get_result()->fetch_row()[0] > 0;
-        $count->close();
-        if (!$hasRules) {
-            $windows[] = ["08:00", "17:00"];
+    foreach ($book["changes"] as $change) {
+        if ($change["open"] && str_starts_with($change["start"], $date)) {
+            $windows[] = [(int) strtotime($change["start"]), min((int) strtotime($change["end"]), $midnight + 86400)];
         }
     }
-    $extra = $conn->prepare(
-        "SELECT starts_at, ends_at FROM office_availability_exceptions
-         WHERE office_code = ? AND is_available = 1 AND DATE(starts_at) = ? ORDER BY starts_at"
-    );
-    $extra->bind_param("ss", $officeCode, $dateText);
-    $extra->execute();
-    foreach ($extra->get_result()->fetch_all(MYSQLI_ASSOC) as $row) {
-        $windows[] = [date("H:i", strtotime((string) $row["starts_at"])), date("H:i", strtotime((string) $row["ends_at"]))];
-    }
-    $extra->close();
 
     $slots = [];
-    $seen = [];
     foreach ($windows as [$from, $to]) {
-        $cursor = new DateTimeImmutable("{$dateText} {$from}:00");
-        $windowEnd = new DateTimeImmutable("{$dateText} {$to}:00");
-        for (; $cursor->modify("+{$duration} minutes") <= $windowEnd; $cursor = $cursor->modify("+{$duration} minutes")) {
-            $key = $cursor->format("Y-m-d H:i:s");
-            if (isset($seen[$key]) || $cursor < $earliest) {
+        for ($start = $from; $start + $length <= $to; $start += $length) {
+            $startSql = date("Y-m-d H:i:s", $start);
+            $endSql = date("Y-m-d H:i:s", $start + $length);
+            if (isset($slots[$startSql]) || substr($endSql, 0, 10) !== $date) {
                 continue;
             }
-            $seen[$key] = true;
-            $end = $cursor->modify("+{$duration} minutes");
-            $check = office_availability_check($conn, $officeCode, $cursor, $end, $excludeAppointmentId);
-            if ($check["available"]) {
-                $slots[] = [
-                    "scheduled_start_at" => $key,
-                    "scheduled_end_at" => $end->format("Y-m-d H:i:s"),
-                    "remaining_capacity" => (int) $check["remaining"],
-                ];
+            $capacity = $usual;
+            $anchor = null;
+            $decided = false;
+            // The newest posted change that touches the time wins over the weekly hours.
+            foreach ($book["changes"] as $change) {
+                if ($change["start"] < $endSql && $change["end"] > $startSql) {
+                    if (!$change["open"] || $change["start"] > $startSql || $change["end"] < $endSql) {
+                        continue 2;
+                    }
+                    $capacity = $change["capacity"] ?? $capacity;
+                    $anchor = (int) strtotime($change["start"]);
+                    $decided = true;
+                    break;
+                }
             }
+            if (!$decided && $book["rules"]) {
+                $rule = null;
+                foreach ($today as $candidate) {
+                    if ($candidate["from"] <= substr($startSql, 11) && $candidate["to"] >= substr($endSql, 11)) {
+                        $rule = $candidate;
+                        break;
+                    }
+                }
+                if ($rule === null) {
+                    continue;
+                }
+                $capacity = $rule["capacity"] ?? $capacity;
+                $anchor = (int) strtotime("{$date} {$rule["from"]}");
+            }
+            if ($anchor !== null && ($start - $anchor) % $length !== 0) {
+                continue;
+            }
+            $used = 0;
+            $personBusy = false;
+            foreach ($book["taken"] as $visit) {
+                if ($visit["start"] < $endSql && $visit["end"] > $startSql) {
+                    $used++;
+                    $personBusy = $personBusy || ($person !== null && $visit["person_id"] === $person["id"]);
+                }
+            }
+            $why = $used >= $capacity ? "full" : "";
+            if ($person !== null) {
+                $minutes = intdiv($start - $midnight, 60);
+                if (!in_array((int) date("N", $midnight), $person["days"], true) || $minutes < $person["from"]
+                    || $minutes + intdiv($length, 60) > $person["to"]
+                    || ($person["away_through"] !== null && $date <= $person["away_through"]
+                        && ($person["away_from"] === null || $date >= $person["away_from"]))) {
+                    $why = "person_out";
+                } elseif ($personBusy) {
+                    $why = "person_busy";
+                }
+            }
+            $slots[$startSql] = [
+                "start" => $startSql,
+                "end" => $endSql,
+                "capacity" => $capacity,
+                "used" => $used,
+                "remaining" => max(0, $capacity - $used),
+                "free" => $why === "",
+                "why" => $why,
+            ];
         }
     }
-    usort($slots, fn(array $a, array $b): int => strcmp($a["scheduled_start_at"], $b["scheduled_start_at"]));
-    return $slots;
+    ksort($slots);
+    return array_values($slots);
 }

@@ -5,6 +5,7 @@ require_once dirname(__DIR__, 2) . "/appointment_offices.php";
 require_once dirname(__DIR__, 2) . "/office_availability_service.php";
 require_once dirname(__DIR__, 2) . "/appointment_maintenance.php";
 require_once dirname(__DIR__, 2) . "/visit_people_service.php";
+require_once dirname(__DIR__, 2) . "/walk_in_service.php";
 
 /** Statuses in which the visitor can still change who comes with them (until the guard checks them in). */
 const MOBILE_PEOPLE_EDITABLE_STATUSES = ["pending_approval", "approved", "reschedule_proposed"];
@@ -109,6 +110,10 @@ function mobile_appointment_payload(mysqli $conn, array $row, bool $withDetails 
         "office" => ["code" => $officeCode, "name" => appointment_office_label($officeCode)],
         "purpose" => (string) $row["purpose"],
         "subject" => (string) $row["subject"],
+        // Who the visit is for, or null for anyone in the office, and the time a walk-in has
+        // (PEOPLE_AND_WALKINS.md).
+        "person" => office_person_for_row($row),
+        "walk_in_time" => walk_in_time_payload($row, new DateTimeImmutable("now")),
         "scheduled_start_at" => $row["scheduled_start_at"],
         "scheduled_end_at" => $row["scheduled_end_at"],
         "status" => $status,
@@ -156,7 +161,7 @@ function mobile_appointment_payload(mysqli $conn, array $row, bool $withDetails 
 function mobile_owned_appointment(mysqli $conn, int $appointmentId, int $visitorUserId, bool $forUpdate = false): ?array
 {
     $visitColumns = visit_appointment_columns($conn);
-    $checkoutColumn = presence_schema_ready($conn) ? ", checkout_method" : "";
+    $checkoutColumn = (presence_schema_ready($conn) ? ", checkout_method" : "") . visit_extra_columns($conn);
     $sql =
         "SELECT id, registration_code, public_token, office_code, visitor_full_name, visitor_email,
                 contact_number, device_name, visit_type, purpose, destination, subject, additional_details,
@@ -207,7 +212,16 @@ function mobile_create_appointment(mysqli $conn, array $user, array $input): arr
     if ($visitType === "appointment" && (!$start || $start <= new DateTime("now"))) {
         $errors["scheduled_start_at"] = "Choose a valid future appointment time";
     }
-    // The people coming with the visitor. Today's app sends none: the guard adds them at the gate.
+    // Who in the office they want to see; nobody means anyone there.
+    $person = null;
+    if (isset($offices[$officeCode])) {
+        try {
+            $person = mobile_booking_person($conn, $input["person_id"] ?? null, $officeCode);
+        } catch (InvalidArgumentException $error) {
+            $errors["person_id"] = $error->getMessage();
+        }
+    }
+    // The people coming with the visitor, if any; the guard can add more at the gate.
     $people = [];
     try {
         $people = visit_people_clean_booking($input["people"] ?? null);
@@ -218,18 +232,6 @@ function mobile_create_appointment(mysqli $conn, array $user, array $input): arr
         throw new InvalidArgumentException(json_encode($errors));
     }
     $settings = office_availability_get_settings($conn, $officeCode);
-    if ($visitType === "walk_in" && empty($settings["accepting_visitors"])) {
-        throw new DomainException(
-            trim((string) ($settings["unavailable_reason"] ?? "")) ?: "This office is not accepting visitors right now"
-        );
-    }
-    if ($visitType === "walk_in") {
-        // No walk-in passes during a break, a posted closure, or outside visitor hours.
-        $blocked = office_walk_in_block_reason($conn, $officeCode, $offices[$officeCode], new DateTimeImmutable("now"));
-        if ($blocked !== null) {
-            throw new DomainException($blocked);
-        }
-    }
     $end = $visitType === "appointment" && $endText !== "" ? mobile_parse_datetime($endText) : null;
     if ($visitType === "walk_in") {
         $end = clone $start;
@@ -241,12 +243,6 @@ function mobile_create_appointment(mysqli $conn, array $user, array $input): arr
     if ($end <= $start || $start->format("Y-m-d") !== $end->format("Y-m-d")) {
         throw new InvalidArgumentException(json_encode(["scheduled_end_at" => "Appointment end time is invalid"]));
     }
-    if ($visitType === "appointment") {
-        $availability = office_availability_check($conn, $officeCode, $start, $end);
-        if (!$availability["available"]) {
-            throw new DomainException((string) $availability["message"]);
-        }
-    }
     $visitorUserId = (int) $user["id"];
     $visitorName = trim((string) $user["display_name"]);
     $visitorEmail = trim((string) ($user["email"] ?? ""));
@@ -257,12 +253,48 @@ function mobile_create_appointment(mysqli $conn, array $user, array $input): arr
     if ($deviceName === "") {
         $deviceName = trim((string) ($user["device_name"] ?? "Android phone")) ?: "Android phone";
     }
+    $running = one_visit_ready($conn) ? visit_running_for($conn, $visitorUserId) : null;
+    if (mobile_joins_running_visit($running, $visitType === "walk_in", $start, new DateTime("now"))) {
+        // Made on campus for today: one more office in the same visit, with no new pass (ONE_VISIT.md).
+        if ($running["paused_at"] !== null) {
+            throw new DomainException("You're out for now. Show your pass at the gate first.");
+        }
+        $added = visit_add_office($conn, $running["id"], [
+            "office_code" => $officeCode,
+            "how" => $visitType === "walk_in" ? "go" : "later",
+            "start" => $start->format("Y-m-d H:i:s"),
+            "person" => $person,
+            "purpose" => $purpose,
+            "subject" => $subject,
+            "additional_details" => $additionalDetails,
+        ], ["by" => "visitor", "user_id" => $visitorUserId]);
+        return mobile_appointment_payload($conn, mobile_owned_appointment($conn, $added["appointment_id"], $visitorUserId), true);
+    }
     $initialStatus = $visitType === "walk_in" ? "approved" : "pending_approval";
     $forPeople = mobile_people_phrase($people);
 
+    $now = new DateTimeImmutable("now");
+    $device = walk_in_device_hash($user["installation_id"] ?? null);
     $conn->begin_transaction();
     try {
+        // Nobody else can take the same time between the check and the save.
+        mobile_lock_booking($conn, $visitorUserId, [$officeCode]);
+        $offer = null;
+        $afterScan = false;
+        if ($visitType === "walk_in") {
+            $afterScan = mobile_walk_in_allowed($conn, $visitorUserId, $device, $now);
+            $offer = walk_in_offer($conn, $officeCode, $offices[$officeCode], $person, $now);
+            if ($offer["blocked"] !== null) {
+                throw new DomainException($offer["blocked"]);
+            }
+        } else {
+            mobile_booking_allowed($conn, $visitorUserId);
+            mobile_check_time($conn, $officeCode, $person, $start, $end);
+        }
         $appointmentId = mobile_insert_appointment($conn, $user, [
+            "person" => $person,
+            "walk_in_device" => $visitType === "walk_in" ? $device : null,
+            "after_scan" => $afterScan,
             "office_code" => $officeCode,
             "visit_type" => $visitType,
             "purpose" => $purpose,
@@ -279,9 +311,12 @@ function mobile_create_appointment(mysqli $conn, array $user, array $input): arr
             "notification_type" => $visitType === "walk_in" ? "walk_in_created" : "appointment_request",
             "notification_title" => $visitType === "walk_in" ? "Walk-in visitor arriving" : "New appointment request",
             "notification_text" => $visitType === "walk_in"
-                ? $visitorName . " created a walk-in pass for " . $offices[$officeCode] . $forPeople . "."
-                : $visitorName . " requested " . $start->format("M j, Y g:i A") . $forPeople . ".",
+                ? $visitorName . " created a walk-in pass for " . ($person["name"] ?? $offices[$officeCode]) . $forPeople . "."
+                : $visitorName . " requested " . $start->format("M j, Y g:i A") . ($person ? " with " . $person["name"] : "") . $forPeople . ".",
         ]);
+        if ($offer !== null && !$afterScan) {
+            mobile_keep_walk_in_time($conn, $appointmentId, $offer, $now);
+        }
         if ($people && visit_people_schema_ready($conn)) {
             visit_people_insert($conn, ["appointment_id" => $appointmentId, "visit_id" => null], $people);
         }
@@ -292,6 +327,8 @@ function mobile_create_appointment(mysqli $conn, array $user, array $input): arr
             "scheduled_end_at" => $end->format("Y-m-d H:i:s"),
             "consent_version" => $consentVersion,
             "people_count" => count($people),
+            "person" => $person["name"] ?? null,
+            "after_scan" => $afterScan ?: null,
         ], $appointmentId);
         $conn->commit();
     } catch (Throwable $error) {
@@ -300,6 +337,80 @@ function mobile_create_appointment(mysqli $conn, array $user, array $input): arr
     }
     $created = mobile_owned_appointment($conn, $appointmentId, $visitorUserId);
     return mobile_appointment_payload($conn, $created, true);
+}
+
+/**
+ * The person of the office a visitor asked for, or null for anyone.
+ *
+ * @throws InvalidArgumentException when that person can't be chosen any more
+ */
+function mobile_booking_person(mysqli $conn, mixed $personId, string $officeCode): ?array
+{
+    if ($personId === null || $personId === "" || $personId === 0) {
+        return null;
+    }
+    $person = is_numeric($personId) ? office_person_load($conn, (int) $personId) : null;
+    if (!$person || $person["office_code"] !== $officeCode || !$person["shown"]) {
+        throw new InvalidArgumentException("This person can't be chosen any more. Choose someone else, or anyone in the office.");
+    }
+    return $person;
+}
+
+/** Serializes this visitor's bookings, then the times of the offices. Call it first in the transaction. */
+function mobile_lock_booking(mysqli $conn, int $visitorUserId, array $officeCodes): void
+{
+    $lock = $conn->prepare("SELECT id FROM app_users WHERE id = ? FOR UPDATE");
+    $lock->bind_param("i", $visitorUserId);
+    $lock->execute();
+    $lock->get_result()->fetch_all();
+    $lock->close();
+    office_times_lock($conn, $officeCodes);
+}
+
+/**
+ * Whether the visitor may make a walk-in now (walk_in_limits()).
+ *
+ * @return bool true when it gets its time only at the guard's scan
+ * @throws DomainException when they may not
+ */
+function mobile_walk_in_allowed(mysqli $conn, int $visitorUserId, ?string $device, DateTimeImmutable $now): bool
+{
+    $limits = walk_in_limits($conn, $visitorUserId, $device, $now);
+    if ($limits["blocked"] !== null) {
+        throw new DomainException($limits["blocked"]);
+    }
+    return $limits["after_scan"];
+}
+
+/** @throws DomainException when the visitor has too many requests waiting */
+function mobile_booking_allowed(mysqli $conn, int $visitorUserId): void
+{
+    $reason = booking_limit_reason($conn, $visitorUserId);
+    if ($reason !== null) {
+        throw new DomainException($reason);
+    }
+}
+
+/** @throws DomainException when the office, or the person asked for, isn't free then */
+function mobile_check_time(mysqli $conn, string $officeCode, ?array $person, DateTimeInterface $start, DateTimeInterface $end, string $prefix = ""): void
+{
+    $availability = office_availability_check($conn, $officeCode, $start, $end);
+    if (!$availability["available"]) {
+        throw new DomainException($prefix . $availability["message"]);
+    }
+    $reason = $person !== null ? office_person_time_reason($conn, $person, $start, $end) : null;
+    if ($reason !== null) {
+        throw new DomainException($prefix . $reason);
+    }
+}
+
+/** Keeps the offered time until the guard's scan, when it starts within the hour. */
+function mobile_keep_walk_in_time(mysqli $conn, int $appointmentId, array $offer, DateTimeImmutable $now): void
+{
+    if (office_walk_in_times_ready($conn) && walk_in_offer_is_soon($offer, $now)) {
+        walk_in_set_time($conn, $appointmentId, $offer["start"], $offer["end"],
+            $now->modify("+" . WALK_IN_KEEP_MINUTES . " minutes")->format("Y-m-d H:i:s"));
+    }
 }
 
 /** ", for 3 people" in an office's notification, or "" for a visitor coming alone. */
@@ -371,7 +482,9 @@ function mobile_change_people(mysqli $conn, int $visitorUserId, ?int $appointmen
  * @param array{office_code: string, visit_type: string, purpose: string, subject: string,
  *     additional_details: string, start: DateTime, end: DateTime, device_name: string,
  *     consent_version: string, status: string, history_note: string, notification_type: string,
- *     notification_title: string, notification_text: string, visit_id?: int, stop_number?: int} $fields
+ *     notification_title: string, notification_text: string, visit_id?: int, stop_number?: int,
+ *     person?: ?array, walk_in_device?: ?string, after_scan?: bool} $fields
+ *     after_scan: the office is told only at the guard's scan (walk_in_checked_in())
  */
 function mobile_insert_appointment(mysqli $conn, array $user, array $fields): int
 {
@@ -422,6 +535,23 @@ function mobile_insert_appointment(mysqli $conn, array $user, array $fields): in
         $link->execute();
         $link->close();
     }
+    if (!empty($fields["person"]) && office_people_ready($conn)) {
+        $personId = (int) $fields["person"]["id"];
+        $personName = (string) $fields["person"]["name"];
+        $with = $conn->prepare("UPDATE appointments SET person_id = ?, person_name = ? WHERE id = ?");
+        $with->bind_param("isi", $personId, $personName, $appointmentId);
+        $with->execute();
+        $with->close();
+    }
+    $afterScan = !empty($fields["after_scan"]) && office_walk_in_times_ready($conn);
+    if ($visitType === "walk_in" && office_walk_in_times_ready($conn)) {
+        $device = $fields["walk_in_device"] ?? null;
+        $flag = $afterScan ? 1 : 0;
+        $mark = $conn->prepare("UPDATE appointments SET walk_in_device = ?, time_after_scan = ? WHERE id = ?");
+        $mark->bind_param("sii", $device, $flag, $appointmentId);
+        $mark->execute();
+        $mark->close();
+    }
     $history = $conn->prepare(
         "INSERT INTO appointment_status_history
          (appointment_id, from_status, to_status, changed_by_user_id, note)
@@ -441,6 +571,9 @@ function mobile_insert_appointment(mysqli $conn, array $user, array $fields): in
     $consent->bind_param("iiss", $appointmentId, $visitorUserId, $consentVersion, $deviceInfo);
     $consent->execute();
     $consent->close();
+    if ($afterScan) {
+        return $appointmentId;
+    }
     $notification = $conn->prepare(
         "INSERT INTO app_notifications
          (recipient_user_id, appointment_id, notification_type, title, message)
@@ -502,16 +635,13 @@ function mobile_cancel_appointment_row(mysqli $conn, array $appointment, int $vi
     $history->bind_param("isis", $appointmentId, $from, $visitorUserId, $note);
     $history->execute();
     $history->close();
-    $officeCode = (string) $appointment["office_code"];
-    $notify = $conn->prepare(
-        "INSERT INTO app_notifications
-         (recipient_user_id, appointment_id, notification_type, title, message)
-         SELECT id, ?, 'appointment.cancelled', 'Visitor cancelled appointment', ?
-         FROM app_users WHERE role = 'offices' AND office_code = ? AND is_active = 1"
-    );
-    $message = $appointment["visitor_full_name"] . " cancelled " . $appointment["scheduled_start_at"] . ".";
-    $notify->bind_param("iss", $appointmentId, $message, $officeCode);
-    $notify->execute();
-    $notify->close();
+    $isWalkIn = ($appointment["visit_type"] ?? "") === "walk_in";
+    // The office was never told about a walk-in that waits for the guard's scan.
+    if (empty($appointment["time_after_scan"])) {
+        visit_notify_office($conn, $appointmentId, (string) $appointment["office_code"], "appointment.cancelled",
+            $isWalkIn ? "Walk-in cancelled" : "Visitor cancelled appointment",
+            $appointment["visitor_full_name"] . ($isWalkIn ? " is not coming any more."
+                : " cancelled " . date("M j, Y g:i A", (int) strtotime((string) $appointment["scheduled_start_at"])) . "."));
+    }
     api_audit($conn, $visitorUserId, "mobile.appointment_cancelled", "appointment", (string) $appointmentId, ["reason" => $reason], $appointmentId);
 }

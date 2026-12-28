@@ -61,11 +61,14 @@ fields, and configurable mobile policies.
 | POST | `/auth/request_password_reset.php` | Public | Email a 6-digit reset code (same reply for any email) |
 | POST | `/auth/reset_password.php` | Emailed code | Set a new password and revoke all sessions |
 | GET/PATCH | `/me.php` | Bearer | Read/update visitor name and contact number |
-| GET | `/offices.php` | Bearer | The five official offices and their rules |
-| GET | `/availability.php` | Bearer | Available slots for an office/date |
-| GET/POST | `/appointments.php` | Bearer | Visit history, walk-in pass, or appointment request |
+| GET | `/offices.php` | Bearer | The offices that can be visited: their rules, the people to visit, and what a walk-in finds there now |
+| GET | `/availability.php` | Bearer | The times of an office, or of one person there, on a date |
+| GET | `/booking_options.php` | Bearer | When to come: the walk-in offer now and the days with free times (`PEOPLE_AND_WALKINS.md`) |
+| GET/POST | `/appointments.php` | Bearer | Visit history (with the visit on campus now), walk-in pass, or appointment request |
 | GET | `/appointment.php?id=` | Bearer | Details, proposal, and eligible QR pass |
 | POST | `/appointment_cancel.php` | Bearer | Cancel an eligible appointment |
+| POST | `/visits.php` | Bearer | Book two or three offices for one day (`MULTI_STOP_VISITS.md`) |
+| GET/POST | `/running_visit.php` | Bearer | The visit on campus now; add an office to it or take one out, without a new pass (`ONE_VISIT.md`) |
 | POST | `/reschedule_response.php` | Bearer | Accept/decline an Office proposal |
 | GET | `/notifications.php` | Bearer | Paginated in-app notifications |
 | POST | `/notification_read.php` | Bearer | Mark one/all notifications read |
@@ -76,12 +79,13 @@ fields, and configurable mobile policies.
 | POST | `/arrival.php` | Bearer | Confirmed arrival at an office stop (`method` gps or visitor); notifies the office and Security |
 | POST | `/locations.php` | Bearer | Idempotent single/batch GPS uploads (inside the campus only) |
 
-The machine-readable contract is in `phone_tracker/api/v1/openapi.yaml`.
+The whole list, with what each address takes and answers, is in `phone_tracker/api/v1/openapi.yaml`.
 
 ## QR privacy rule
 
 Creating an appointment returns `qr_pass: null` until Office approval. Creating a
-walk-in returns an approved QR pass immediately when the office is accepting visitors.
+walk-in returns an approved QR pass immediately when the office can take one
+(`PEOPLE_AND_WALKINS.md`). An office added on campus uses the pass that was already scanned.
 The app renders only the returned `qr_pass.payload` and never invents its own token.
 
 The pass is accepted from 30 minutes before the start through the scheduled end. The
@@ -101,7 +105,9 @@ Security web workflow remains responsible for scanning and recorded exceptions.
 7. Positions outside the campus boundary are never stored; the server only notes that
    the visitor is outside. Three accurate readings outside over five minutes confirm a
    campus exit: the visit ends and the session closes with `ended_reason = campus_exit`
-   (see `LIVE_MONITORING.md`).
+   (see `LIVE_MONITORING.md`). With an office later that day the visitor is only out for
+   now: the visit is kept, nothing is stored, and sharing starts again after the guard's
+   next scan (see `ONE_VISIT.md`).
 8. Completion closes the server tracking session. Points captured before completion
    may arrive during the 24-hour offline grace period; a batch with only later captures
    gets 409, which tells the app to stop tracking.

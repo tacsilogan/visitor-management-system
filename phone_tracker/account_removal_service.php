@@ -114,22 +114,25 @@ function account_removal_run(mysqli $conn, int $userId, int $actorId, bool $own)
  * them is told. The caller owns the transaction and has locked the account.
  * Returns how many upcoming visits were cancelled.
  *
- * @throws AccountRemovalError while the person is inside the campus
+ * @throws AccountRemovalError while the person is inside the campus, or only out for now
  */
 function account_removal_close_visits(mysqli $conn, int $userId, int $actorId, string $name, bool $own = false): int
 {
     // Visits before their stops, the order the gate scan locks them in.
     $visitsReady = visit_schema_ready($conn);
     $insideSince = null;
+    // Out for now, and expected back at a later office today (ONE_VISIT.md).
+    $outForNow = false;
     if ($visitsReady) {
         $visits = $conn->prepare(
-            "SELECT id, status, checked_in_at FROM visits WHERE visitor_user_id = ? AND status IN ('open', 'checked_in') FOR UPDATE"
+            "SELECT * FROM visits WHERE visitor_user_id = ? AND status IN ('open', 'checked_in') FOR UPDATE"
         );
         $visits->bind_param("i", $userId);
         $visits->execute();
         foreach ($visits->get_result()->fetch_all(MYSQLI_ASSOC) as $visit) {
             if ($visit["status"] === "checked_in") {
                 $insideSince = (string) ($visit["checked_in_at"] ?? "");
+                $outForNow = ($visit["paused_at"] ?? null) !== null;
             }
         }
         $visits->close();
@@ -149,6 +152,13 @@ function account_removal_close_visits(mysqli $conn, int $userId, int $actorId, s
         if ($appointment["status"] === "checked_in" && (!$visitsReady || empty($appointment["visit_id"]))) {
             $insideSince = (string) ($appointment["checked_in_at"] ?? "");
         }
+    }
+    if ($outForNow) {
+        throw new AccountRemovalError($own
+            ? "Your visit today is still open, because you have an office to go back to. Cancel that office, "
+                . "or wait until your visit is over, then try again."
+            : "{$name}'s visit today is still open: they are out for now and have an office to go back to. "
+                . "Ask the guard to end the visit, or remove the account after it is over.");
     }
     if ($insideSince !== null) {
         $since = $insideSince !== "" ? " since " . date("g:i A", strtotime($insideSince)) : "";

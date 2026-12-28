@@ -7,9 +7,10 @@
  *
  * Also: closing the whole campus (admin_campus_closure.php), the guided office setup, automatic
  * request reminders and the morning summary email (admin_settings.php), adding several staff at
- * once with printable password slips, checks before risky account changes, the printable report,
+ * once with printable password slips, checks before risky account changes,
  * and keyboard shortcuts on a laptop. Server parts: admin_overview.php, admin_visits.php,
- * admin_search.php, admin_report.php, admin_remind_office.php, admin_office_pin.php.
+ * admin_search.php, admin_remind_office.php, admin_office_pin.php. The Reports page and its files
+ * have their own scripts (reports.js, REPORTS.md); this one starts them.
  */
 (function () {
     "use strict";
@@ -20,6 +21,7 @@
 
     const UI = window.PhoneTrackerAuthUI;
     const Security = window.PhoneTrackerSecurity;
+    const Reports = window.AdminReports;
     const VIEWS = ["home", "offices", "people", "activity", "reports", "campus", "menu"];
     const OLD_VIEWS = { dashboard: "home", users: "people", security: "activity", analytics: "reports" };
     const SHORTCUT_VIEWS = ["home", "offices", "people", "activity", "reports", "campus"];
@@ -49,7 +51,6 @@
         people: { tab: "staff", filter: "", q: "", shown: 40 },
         activity: { cat: "all", days: 7, userId: 0, userName: "", entries: [], nextBefore: null, loaded: false, request: 0 },
         security: null,
-        report: { period: "month", data: null, request: 0 },
         routes: { office: "", data: null, request: 0, map: null, layer: null, renderer: null, campusLayer: null, campus: null, campusStale: false, fittedKey: "", showPaths: false, highlighted: null },
         searchTimer: 0,
         searchRequest: 0,
@@ -82,7 +83,6 @@
         shield: icon('<path d="M12 3 5 6v5c0 4.5 3 8.4 7 9.5 4-1.1 7-5 7-9.5V6l-7-3Z"/><path d="M12 9v4M12 16v.5"/>'),
         map: icon('<path d="M12 22s7-4.5 7-12a7 7 0 1 0-14 0c0 7.5 7 12 7 12Z"/><circle cx="12" cy="10" r="2.5"/>'),
         key: icon('<circle cx="8" cy="15" r="4"/><path d="m11 12 8-8M16 7l3 3"/>'),
-        trend: icon('<path d="M3 17 9 11l4 4 8-8M15 7h6v6"/>'),
         warn: icon('<path d="M12 3 2 20h20zM12 10v4M12 17v.5"/>'),
         office: icon('<path d="M4 21V7l8-4 8 4v14M9 21v-5h6v5"/>'),
         user: icon('<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/>'),
@@ -90,7 +90,6 @@
         dot: icon('<path d="M12 8v5M12 16v.5"/>'),
         calendar: icon('<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4M16 3v4M4 10h16M9.5 13.5l5 5M14.5 13.5l-5 5"/>'),
         bell: icon('<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.6 2H4.4z"/><path d="M10 21h4"/>'),
-        group: icon('<path d="M16 20v-1.5a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4V20"/><circle cx="9.5" cy="7.5" r="3.5"/><path d="M17 11a3 3 0 1 0 0-6M21 20v-1.5a4 4 0 0 0-3-3.9"/>'),
         phone: icon('<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18.5h3M12 7v6M9.5 10.5 12 13l2.5-2.5"/>'),
         upload: icon('<path d="M12 16V4M7 9l5-5 5 5M5 20h14"/>'),
         file: icon('<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>'),
@@ -114,6 +113,12 @@
 
     function plural(count, one, many) {
         return Number(count || 0).toLocaleString() + " " + (Number(count) === 1 ? one : many);
+    }
+
+    /** Rounded half away from zero, so +12.5% and −12.5% are both 13. */
+    function percentChange(now, before) {
+        const raw = (now - before) * 100 / before;
+        return Math.sign(raw) * Math.round(Math.abs(raw));
     }
 
     function firstName(name) {
@@ -497,8 +502,8 @@
             loadActivity(true);
             loadSecurity();
         }
-        if (view === "reports" && !S.report.data) {
-            loadReport();
+        if (view === "reports") {
+            Reports.show();
         }
         if (view === "people" && !S.usersLoaded) {
             loadUsers();
@@ -740,6 +745,10 @@
                 return '<span class="adm-ini is-sm' + (person.online ? " is-online" : "") + '">' + esc(initials(person.name)) + "</span>";
             }).join("") + "</span><span>" + esc(office.staff.map(function (person) { return person.name; }).join(", ")) + "</span></div>"
             : (office.is_active ? '<div class="adm-staff is-none">' + ICON.warn + "No Office Personnel yet</div>" : "");
+        const toVisit = !office.is_active ? "" : '<div class="adm-staff adm-tovisit">' + (office.to_visit.length
+            ? '<span class="adm-faces">' + office.to_visit.slice(0, 4).map(function (name) { return '<span class="adm-ini is-sm is-visit">' + esc(initials(name)) + "</span>"; }).join("")
+                + "</span><span>" + office.to_visit.length + " to visit</span>"
+            : "<span>No one to visit listed yet</span>") + "</div>";
         const setup = office.is_active
             ? '<div class="adm-setup"><div class="adm-setup-top"><span>Setup</span><b>' + office.setup_done + ' of 5 ready</b></div><div class="adm-segs">'
                 + SETUP_STEPS.map(function (step) { return '<i class="' + (office.setup[step[0]] ? "on" : "") + '"></i>'; }).join("")
@@ -749,7 +758,7 @@
             : "";
         return '<button class="adm-ocard' + (office.state === "nostaff" ? " is-nostaff" : "") + (office.is_active ? "" : " is-archived") + '" type="button" data-office="' + esc(office.code) + '">'
             + '<div class="adm-ohead"><span><strong>' + esc(office.name) + "</strong><small>" + esc(office.state_line) + "</small></span>" + stateChip(office) + "</div>"
-            + staff
+            + staff + toVisit
             + (office.is_active ? '<div class="adm-ostats"><div><b class="' + (office.waiting > 3 ? "is-red" : "") + '">' + office.waiting + "</b><span>Waiting"
                 + (office.waiting && office.oldest_minutes !== null ? " · " + durationText(office.oldest_minutes) : "") + "</span></div>"
                 + "<div><b>" + office.today + "</b><span>Visits today</span></div>"
@@ -1066,143 +1075,6 @@
         }).join("") || '<li class="ofc-empty">No sign-in attempts yet.</li>';
     }
 
-    /* ---------- Reports ---------- */
-
-    function reportRangeText(range) {
-        const start = parseDate(range.start);
-        const end = parseDate(range.end);
-        if (!start || !end) {
-            return "";
-        }
-        const options = { month: "long", day: "numeric" };
-        return sameDay(start, end) ? start.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })
-            : start.toLocaleDateString([], options) + " – " + end.toLocaleDateString([], options);
-    }
-
-    /** The same rounding as the server's findings (half away from zero). */
-    function percentChange(now, before) {
-        const raw = (now - before) * 100 / before;
-        return Math.sign(raw) * Math.round(Math.abs(raw));
-    }
-
-    function kpi(label, value, delta, direction) {
-        return '<div class="adm-kpi"><span>' + esc(label) + "</span><strong>" + esc(value) + '</strong><em class="' + direction + '">' + esc(delta) + "</em></div>";
-    }
-
-    function renderReport() {
-        const data = S.report.data;
-        if (!data) {
-            return;
-        }
-        $$("#admPeriodTabs [data-period]").forEach(function (button) {
-            const active = button.dataset.period === S.report.period;
-            button.classList.toggle("is-active", active);
-            button.setAttribute("aria-selected", String(active));
-        });
-        byId("admPeriodNote").textContent = reportRangeText(data.range) + ", compared with " + data.previous_label + ".";
-        const now = data.current;
-        const before = data.previous;
-        const visitDelta = before.visits > 0 ? percentChange(now.visits, before.visits) : null;
-        let visitsKpi = kpi("Visits", now.visits.toLocaleString(),
-            visitDelta === null ? (now.visits ? "none before to compare" : "—") : (visitDelta === 0 ? "same as before" : (visitDelta > 0 ? "▲ " : "▼ ") + Math.abs(visitDelta) + "% (" + before.visits + " before)"),
-            visitDelta === null || visitDelta === 0 ? "flat" : (visitDelta > 0 ? "up" : "down"));
-        // Everyone who came in: the visitors and the people with them (GROUP_VISITS.md).
-        if (Number(now.with_visitors) > 0) {
-            visitsKpi = visitsKpi.replace("</strong>", '</strong><small class="grp-kpi-people">' + esc(plural(now.people, "person", "people")) + " in all</small>");
-        }
-        const kpis = [
-            visitsKpi,
-            kpi("Average visit", now.average_minutes !== null ? durationText(now.average_minutes) : "—",
-                now.average_minutes !== null && before.average_minutes !== null ? (now.average_minutes === before.average_minutes ? "same as before"
-                    : (now.average_minutes > before.average_minutes ? "▲ " : "▼ ") + durationText(Math.abs(now.average_minutes - before.average_minutes))) : "—", "flat"),
-            kpi("Answered in time", now.answered_in_time !== null ? now.answered_in_time + "%" : "—",
-                now.answered_in_time !== null && before.answered_in_time !== null ? (now.answered_in_time === before.answered_in_time ? "same as before"
-                    : (now.answered_in_time > before.answered_in_time ? "▲ " : "▼ ") + Math.abs(now.answered_in_time - before.answered_in_time) + " points")
-                    : (now.expired ? plural(now.expired, "request", "requests") + " expired" : "no request expired"),
-                now.answered_in_time === null || before.answered_in_time === null ? "flat" : (now.answered_in_time >= before.answered_in_time ? "up" : "down")),
-            kpi("Didn't come", String(now.no_shows), now.approved > 0 ? Math.round(now.no_shows * 100 / Math.max(now.approved, now.no_shows)) + "% of approved" : "—",
-                now.no_shows > before.no_shows ? "down" : "flat"),
-        ];
-        byId("admKpis").innerHTML = kpis.join("");
-        const iconFor = { trend: ICON.trend, clock: ICON.clock, office: ICON.office, warn: ICON.warn, map: ICON.map, people: ICON.group };
-        byId("admInsights").innerHTML = data.findings.length
-            ? data.findings.map(function (finding) {
-                return '<li class="' + esc(finding.tone) + '"><span class="adm-ico">' + (iconFor[finding.icon] || ICON.trend) + "</span><span>" + finding.html + "</span></li>";
-            }).join("")
-            : '<li><span class="adm-ico">' + ICON.trend + "</span><span>Not enough visits in this period to show patterns yet.</span></li>";
-
-        const series = data.series.map(function (item, index) {
-            const sparse = data.series.length > 14;
-            return { short: sparse && index % 7 !== 0 && index !== data.series.length - 1 ? "" : item.label, full: item.full, value: item.visits, weekend: item.weekend, future: item.future };
-        });
-        const unit = S.report.period === "today" ? "hour" : (S.report.period === "quarter" ? "week" : "day");
-        byId("admTrendTitle").textContent = "Visits per " + unit;
-        vbars(byId("admTrendChart"), series, { label: "Visits per " + unit });
-        byId("admTrendNote").textContent = (unit === "day" ? "Weekdays in blue, weekends in gray. " : "") + "Hover or tap a bar for the number.";
-        byId("admTrendTable").innerHTML = '<table class="adm-data"><thead><tr><th>' + (unit === "hour" ? "Hour" : unit === "week" ? "Week" : "Day") + "</th><th>Visits</th></tr></thead><tbody>"
-            + data.series.map(function (item) { return "<tr><td>" + esc(item.full) + "</td><td>" + item.visits + "</td></tr>"; }).join("") + "</tbody></table>";
-
-        const maxOffice = Math.max(1, ...data.offices.map(function (office) { return office.visits; }));
-        byId("admOfficeBars").innerHTML = data.offices.length ? data.offices.map(function (office) {
-            const notes = [];
-            if (!office.staff) {
-                notes.push("no staff yet");
-            }
-            if (office.answer_label) {
-                notes.push("answers in " + office.answer_label);
-            }
-            if (office.expired) {
-                notes.push(plural(office.expired, "expired", "expired"));
-            }
-            return '<div class="adm-hbar"><span>' + esc(office.name) + (notes.length ? "<br><small>" + esc(notes.join(" · ")) + "</small>" : "") + "</span><b>" + office.visits
-                + '</b><div class="adm-track"><i style="width:' + (office.visits / maxOffice * 100) + '%"></i></div></div>';
-        }).join("") : '<p class="ofc-note">No offices yet.</p>';
-        const total = data.purposes.reduce(function (sum, item) { return sum + item.visits; }, 0);
-        const maxPurpose = Math.max(1, ...data.purposes.map(function (item) { return item.visits; }));
-        byId("admPurposeBars").innerHTML = data.purposes.length ? data.purposes.map(function (item) {
-            return '<div class="adm-hbar"><span>' + esc(item.label) + "</span><b>" + item.visits + " · " + Math.round(item.visits * 100 / Math.max(1, total)) + '%</b><div class="adm-track"><i style="width:'
-                + (item.visits / maxPurpose * 100) + '%"></i></div></div>';
-        }).join("") : '<p class="ofc-note">No visits with a purpose in this period.</p>';
-        renderHeat(data.heat);
-    }
-
-    function renderHeat(heat) {
-        const values = heat.values;
-        const max = Math.max(0, ...values.flat());
-        const rows = [0, 1, 2, 3, 4].concat([5, 6].filter(function (day) { return values[day].some(function (value) { return value > 0; }); }));
-        const level = function (value) {
-            if (!value || !max) {
-                return 0;
-            }
-            return Math.max(1, Math.ceil(value / max * 4));
-        };
-        const hourLabels = heat.hours;
-        let html = '<span></span>' + hourLabels.map(function (hour) { return "<span>" + esc(hour) + "</span>"; }).join("");
-        rows.forEach(function (day) {
-            html += "<span>" + esc(heat.days[day]) + "</span>" + values[day].map(function (value, hour) {
-                return '<i class="is-' + level(value) + '" title="' + esc(heat.days[day] + " " + hourLabels[hour] + ":00 · " + plural(value, "check-in", "check-ins")) + '"></i>';
-            }).join("");
-        });
-        const host = byId("admHeat");
-        host.style.gridTemplateColumns = "34px repeat(" + hourLabels.length + ", minmax(0, 1fr))";
-        host.innerHTML = max ? html : '<p class="ofc-note adm-span">No check-ins in this period yet.</p>';
-    }
-
-    async function loadReport() {
-        const request = ++S.report.request;
-        byId("admPeriodNote").textContent = "Loading…";
-        const data = await api("admin_report.php?period=" + encodeURIComponent(S.report.period));
-        if (request !== S.report.request) {
-            return;
-        }
-        if (!data.success) {
-            byId("admPeriodNote").textContent = data.message || "Could not load the report.";
-            return;
-        }
-        S.report.data = data;
-        renderReport();
-    }
-
     /* ---------- Campus map checklist ---------- */
 
     /** The campus map's header: how many of the 5 setup steps are done. The editor itself shows the rest. */
@@ -1281,6 +1153,8 @@
                     + office.visits_month + "</b><span>This month</span></div></div>" : "")
                 + '<div class="ofc-sec-head"><h3>Office Personnel</h3>' + (office.is_active ? '<button class="ofc-btn is-small" type="button" data-add-person="' + esc(code) + '">' + ICON.people + "Add</button>" : "") + "</div>"
                 + staffHtml
+                + '<div class="ofc-sec-head ppl-head"><h3>People to visit</h3><button class="ofc-btn is-small" type="button" data-person-to-visit>' + ICON.people + "Add a person</button></div>"
+                + '<p class="ofc-note">Names visitors can choose when they book. No account needed.</p><div data-people-to-visit></div>'
                 + (office.is_active ? '<p class="ofc-label">Setup</p><ul class="adm-checks">' + setupRows + "</ul>" : "")
                 + '<p class="ofc-label">Details</p><dl class="ofc-facts adm-facts">'
                 + "<div><dt>Short code</dt><dd>" + esc(office.code) + "</dd></div>"
@@ -1290,6 +1164,21 @@
                 + (office.answered_in_time !== null ? "<div><dt>In time</dt><dd>" + office.answered_in_time + "% of requests answered before they expired</dd></div>" : "")
                 + "</dl>",
             foot: foot,
+            init: function (dialog) {
+                const list = window.OfficePeople.create({
+                    office: code,
+                    api: api,
+                    openSheet: openSheet,
+                    closeSheet: function (sheet) { closeSheets([sheet]); },
+                    toast: toast,
+                    changed: function (current) {
+                        office.to_visit = current.people.map(function (person) { return person.name; });
+                        renderOffices();
+                    },
+                });
+                list.show($("[data-people-to-visit]", dialog));
+                $("[data-person-to-visit]", dialog).addEventListener("click", list.add);
+            },
         });
     }
 
@@ -2992,65 +2881,7 @@
         });
     }
 
-    /* ---------- Exports and the printable report ---------- */
-
-    function openReportExport() {
-        const period = S.report.period;
-        const label = { today: "Today", week: "This week", month: "This month", quarter: "This quarter" }[period];
-        openSheet({
-            title: "Export the report",
-            sub: esc(label) + (S.report.data ? " · " + esc(reportRangeText(S.report.data.range)) : ""),
-            body: '<div class="adm-options">'
-                + '<button class="adm-option is-main" type="button" data-print-report><span class="ofc-menu-ico">' + ICON.file + "</span><span><strong>Report to print or save as PDF</strong>"
-                + "<small>One page: the numbers, what stands out, visits per day, the offices and the reasons, with Prepared by and Noted by lines</small></span>" + ICON.chev + "</button>"
-                + '<a class="adm-option" href="admin_analytics.php?period=' + encodeURIComponent(period) + '&amp;format=xlsx" download><span class="ofc-menu-ico">' + ICON.table + "</span><span><strong>Excel</strong>"
-                + "<small>Every visit, with a summary sheet</small></span>" + ICON.chev + "</a>"
-                + '<a class="adm-option" href="admin_analytics.php?period=' + encodeURIComponent(period) + '&amp;format=csv" download><span class="ofc-menu-ico">' + ICON.table + "</span><span><strong>CSV</strong>"
-                + "<small>Plain data for other programs</small></span>" + ICON.chev + "</a></div>"
-                + '<p class="ofc-note">In the print window, choose "Save as PDF" to keep a file.</p>',
-        });
-    }
-
-    function printReport() {
-        const data = S.report.data;
-        if (!data) {
-            return;
-        }
-        const start = parseDate(data.range.start);
-        const titles = { today: "Daily Visitor Report · " + start.toLocaleDateString([], { month: "long", day: "numeric", year: "numeric" }),
-            week: "Weekly Visitor Report · week of " + start.toLocaleDateString([], { month: "long", day: "numeric", year: "numeric" }),
-            month: "Monthly Visitor Report · " + start.toLocaleDateString([], { month: "long", year: "numeric" }),
-            quarter: "Quarterly Visitor Report · " + start.toLocaleDateString([], { month: "long" }) + " to " + new Date(start.getFullYear(), start.getMonth() + 2, 1).toLocaleDateString([], { month: "long", year: "numeric" }) };
-        const now = data.current;
-        const max = Math.max(1, ...data.series.map(function (item) { return item.visits; }));
-        const visitDelta = data.previous.visits > 0 ? percentChange(now.visits, data.previous.visits) : null;
-        byId("admPrint").innerHTML = '<article class="adm-pdf">'
-            + '<div class="adm-pdf-head"><img src="assets/images/isatu-logo.png" alt=""><div><h2>' + esc(titles[S.report.period]) + "</h2>"
-            + "<p>ISATU Visitor Management · " + esc(reportRangeText(data.range)) + "<br>Prepared on " + esc(new Date().toLocaleDateString([], { month: "long", day: "numeric", year: "numeric" }))
-            + " by " + esc(S.me.name) + ", " + esc(S.me.position || "System Administrator") + "</p></div></div>"
-            + '<div class="adm-pdf-kpis">'
-            + "<div><b>" + now.visits + "</b><span>Visits" + (visitDelta !== null ? " (" + (visitDelta >= 0 ? "▲ " : "▼ ") + Math.abs(visitDelta) + "% vs " + esc(data.previous_label) + ")" : "") + "</span></div>"
-            + "<div><b>" + (now.average_minutes !== null ? durationText(now.average_minutes) : "—") + "</b><span>Average visit</span></div>"
-            + "<div><b>" + (now.answered_in_time !== null ? now.answered_in_time + "%" : "—") + "</b><span>Requests answered in time</span></div>"
-            + "<div><b>" + now.no_shows + "</b><span>Didn't come" + (now.approved ? " (" + Math.round(now.no_shows * 100 / Math.max(now.approved, now.no_shows)) + "% of approved)" : "") + "</span></div></div>"
-            + "<h3>What stands out</h3><ul>" + (data.findings.length ? data.findings.map(function (finding) { return "<li>" + finding.html + "</li>"; }).join("") : "<li>Not enough visits in this period to show patterns yet.</li>") + "</ul>"
-            + "<h3>Visits per " + (S.report.period === "today" ? "hour" : S.report.period === "quarter" ? "week" : "day") + '</h3><div class="adm-pdf-bars">'
-            + data.series.map(function (item) {
-                return '<div><i style="height:' + Math.max(1, item.visits / max * 100) + '%"></i><span>' + esc(item.label) + "</span></div>";
-            }).join("") + "</div>"
-            + "<h3>Offices</h3><table><thead><tr><th>Office</th><th>Visits</th><th>Answered in time</th><th>Average answer</th><th>Expired</th></tr></thead><tbody>"
-            + data.offices.map(function (office) {
-                return "<tr><td>" + esc(office.name) + "</td><td>" + office.visits + "</td><td>" + (office.answered_in_time !== null ? office.answered_in_time + "%" : "—") + "</td><td>"
-                    + esc(office.answer_label || "—") + "</td><td>" + (office.staff ? office.expired : "No staff yet") + "</td></tr>";
-            }).join("") + "</tbody></table>"
-            + "<h3>Why people visit</h3><table><thead><tr><th>Purpose</th><th>Visits</th><th>Share</th></tr></thead><tbody>"
-            + (data.purposes.length ? data.purposes.map(function (item) {
-                return "<tr><td>" + esc(item.label) + "</td><td>" + item.visits + "</td><td>" + Math.round(item.visits * 100 / Math.max(1, now.visits)) + "%</td></tr>";
-            }).join("") : '<tr><td colspan="3">No visits in this period.</td></tr>') + "</tbody></table>"
-            + '<div class="adm-pdf-sign"><div>Prepared by<br><b>' + esc(S.me.name) + "</b><br>" + esc(S.me.position || "System Administrator") + "</div><div>Noted by<br><b>&nbsp;</b><br>Dean</div></div>"
-            + "</article>";
-        printNow("report");
-    }
+    /* ---------- Exporting the activity ---------- */
 
     function openActivityExport() {
         const params = activityParams();
@@ -3109,7 +2940,6 @@
     const WALK_COLOR = "#1b64be";
     const WALK_DOT_COLOR = "#0e3d7e";
     const CAMPUS_ROUTE_COLOR = "#6b7686";
-    const ROUTE_PERIODS = { today: "Today", week: "This week", month: "This month", quarter: "This quarter" };
     const GATE_USES = { both: ["In & out", ""], in: ["Way in only", "is-in"], out: ["Way out only", "is-out"] };
     const ROUTE_TILE_ICONS = {
         walk: '<circle cx="13" cy="4" r="2"/><path d="M9 20l2-6 3 3v4M8 11l3-3 3 1 2 3h3M11 8l-1 5"/>',
@@ -3117,6 +2947,18 @@
         clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
         target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3"/>',
     };
+
+    /** "December 1 – December 28", or one day with its weekday. */
+    function rangeText(range) {
+        const start = parseDate(range.start);
+        const end = parseDate(range.end);
+        if (!start || !end) {
+            return "";
+        }
+        const options = { month: "long", day: "numeric" };
+        return sameDay(start, end) ? start.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })
+            : start.toLocaleDateString([], options) + " – " + end.toLocaleDateString([], options);
+    }
 
     function formatDistance(meters) {
         const value = Number(meters || 0);
@@ -3264,7 +3106,7 @@
         const data = routeState.data;
         const summary = data.summary || {};
         const visits = Number(summary.visits || 0);
-        byId("admRoutesPeriod").innerHTML = "<b>" + esc(ROUTE_PERIODS[data.period] || "") + "</b>" + (data.range ? " · " + esc(reportRangeText(data.range)) : "");
+        byId("admRoutesPeriod").innerHTML = "<b>" + esc(Reports.periodName()) + "</b>" + (data.range ? " · " + esc(rangeText(data.range)) : "");
         byId("routeCampusHint").hidden = Boolean(data.campus_configured);
         renderRouteMetrics(summary);
         renderRouteOfficeFilter(data);
@@ -3419,7 +3261,7 @@
 
     /** Fits the map to the walks shown, once for each period and office. */
     function fitRouteMap() {
-        const key = S.report.period + "|" + routeState.office;
+        const key = Reports.query() + "|" + routeState.office;
         if (routeState.fittedKey === key) {
             return;
         }
@@ -3488,10 +3330,8 @@
     async function loadRouteAnalytics() {
         const request = ++routeState.request;
         showMessage("routeAnalyticsError", "");
-        const params = new URLSearchParams({ period: S.report.period });
-        if (routeState.office) {
-            params.set("office", routeState.office);
-        }
+        const params = Reports.query();
+        params.set("office", routeState.office);
         const data = await api("admin_route_analytics.php?" + params.toString());
         if (request !== routeState.request) {
             return;
@@ -3510,7 +3350,8 @@
     }
 
     function openRoutes() {
-        byId("admRoutesPeriod").innerHTML = "<b>" + esc(ROUTE_PERIODS[S.report.period] || "") + "</b>";
+        byId("admRoutesPeriod").innerHTML = "<b>" + esc(Reports.periodName()) + "</b>";
+        routeState.office = Reports.office();
         byId("routeShowPaths").checked = routeState.showPaths;
         showSheet(byId("admRoutesSheet"));
         loadRouteAnalytics();
@@ -3778,7 +3619,6 @@
         ["[data-people-filter]", function (el) { S.people.filter = el.dataset.peopleFilter; S.people.shown = 40; renderPeople(); }],
         ["[data-act-cat]", function (el) { S.activity.cat = el.dataset.actCat; loadActivity(true); }],
         ["[data-act-clear-person]", function () { S.activity.userId = 0; S.activity.userName = ""; loadActivity(true); }],
-        ["[data-period]", function (el) { S.report.period = el.dataset.period; routeState.fittedKey = ""; loadReport(); }],
         ["[data-add-person]", function (el) { closeSheets(); openAdd({ office: el.dataset.addPerson }); }],
         ["[data-wizard]", function (el) { closeSheets(); openWizard(el.dataset.wizard, Number(el.dataset.wizardStep) || 0); }],
         ["[data-remind]", function (el) { remindOffice(el.dataset.remind); }],
@@ -3850,7 +3690,6 @@
         ["[data-copy]", function (el) {
             UI.copyText(el.dataset.copy).then(function (ok) { toast(ok === false ? "Couldn't copy. Select it and copy it by hand." : "Copied.", ok === false ? "error" : "success"); });
         }],
-        ["[data-print-report]", function () { closeSheets(); printReport(); }],
         ["[data-open-campus]", function () { closeSheets(); go("campus", { history: "push" }); }],
         ["[data-open]", function (el) {
             const what = el.dataset.open;
@@ -3864,8 +3703,6 @@
                 openReminders();
             } else if (what === "digest") {
                 openDigest();
-            } else if (what === "export") {
-                openReportExport();
             } else if (what === "activity-export") {
                 openActivityExport();
             } else if (what === "keys") {
@@ -3963,12 +3800,6 @@
         S.activity.days = Number(event.target.value) || 7;
         loadActivity(true);
     });
-    byId("admTrendTableBtn").addEventListener("click", function (event) {
-        const table = byId("admTrendTable");
-        table.hidden = !table.hidden;
-        event.currentTarget.textContent = table.hidden ? "Show as table" : "Hide table";
-        event.currentTarget.setAttribute("aria-expanded", String(!table.hidden));
-    });
     byId("admMenuSecurity").addEventListener("click", function () { Security.open(); });
     byId("admMenuRefresh").addEventListener("click", function () {
         refreshAll();
@@ -4037,12 +3868,18 @@
             loadActivity(true);
             loadSecurity();
         }
-        if (S.report.data) {
-            loadReport();
-        }
+        Reports.refresh();
     }
 
     renderMe();
+    Reports.start({
+        api: api,
+        toast: toast,
+        showSheet: showSheet,
+        closeSheets: closeSheets,
+        print: printNow,
+        me: function () { return { name: S.me.name, position: S.me.position || "System Administrator" }; },
+    });
     go(viewFromHash(), { history: "replace" });
     loadOverview();
     loadUsers();

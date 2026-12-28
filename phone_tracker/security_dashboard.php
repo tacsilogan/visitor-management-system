@@ -8,10 +8,12 @@ require_once __DIR__ . "/appointment_maintenance.php";
 require_once __DIR__ . "/monitoring_service.php";
 require_once __DIR__ . "/gate_service.php";
 require_once __DIR__ . "/visit_people_service.php";
+require_once __DIR__ . "/one_visit_service.php";
 
 // The Security dashboard: who is inside now (with how their location is reporting), who is still
 // expected today, who left today, and the latest records for "All records and filters". Each
 // visit lists the people with the visitor (GROUP_VISITS.md), so Find can search them too.
+//   ?gate=New Site Gate   the gate the guard stands at, for Let through and Let in
 
 require_permission_json("visits.monitor");
 refresh_appointment_time_states($conn);
@@ -203,7 +205,7 @@ $summary = [
 $visitReady = visit_schema_ready($conn);
 $insideExpression = $visitReady
     ? "SUM(status = 'checked_in' AND visit_id IS NULL)
-       + (SELECT COUNT(*) FROM visits WHERE status = 'checked_in')"
+       + (SELECT COUNT(*) FROM visits WHERE status = 'checked_in'" . visit_not_paused($conn) . ")"
     : "SUM(status = 'checked_in')";
 $checkedOutExpression = $visitReady
     ? "SUM(status = 'completed' AND DATE(completed_at) = CURDATE() AND visit_id IS NULL)
@@ -274,6 +276,18 @@ if ($result) {
 }
 
 $inside = security_with_people($conn, array_map("security_list_entry", monitor_visitors($conn, "active")));
+// Out for now (ONE_VISIT.md): they come back today with the same visit, and don't count as inside.
+$out = security_with_people($conn, array_map("security_list_entry", monitor_visitors($conn, "paused")));
+if (one_visit_ready($conn)) {
+    // Where each one is in their visit, and what the guard at this gate does with them.
+    $places = array_column(visit_inside_for_guard($conn, gate_pass_gate($conn, $_GET["gate"] ?? null), new DateTimeImmutable("now")), null, "id");
+    foreach ([&$inside, &$out] as &$list) {
+        foreach ($list as $index => $entry) {
+            $list[$index]["place"] = $places[$entry["id"]] ?? null;
+        }
+    }
+    unset($list);
+}
 $left = security_with_people($conn, array_map("security_list_entry", monitor_visitors($conn, "finished")));
 $expected = security_with_people($conn, security_expected_today($conn));
 $rows = security_with_people($conn, $rows);
@@ -286,6 +300,7 @@ echo json_encode([
     "rules" => monitor_rules(),
     "summary" => $summary,
     "inside" => $inside,
+    "out" => $out,
     "expected" => $expected,
     "left" => $left,
     "visitors" => $rows,

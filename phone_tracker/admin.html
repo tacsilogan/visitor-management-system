@@ -7,7 +7,8 @@
     <title>ISATU Admin Dashboard</title>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
     <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.css">
-    <link rel="stylesheet" href="style.css?v=20261214-1">
+    <link rel="stylesheet" href="style.css?v=20261228-9">
+    <link rel="stylesheet" href="reports.css?v=20261228-9">
 </head>
 <!-- The Admin dashboard (2026-11-22): the same menu and look as the Office Personnel and Security
      pages (style.css "ofc-" parts), with the admin's own parts ("adm-"). admin.js runs it. -->
@@ -209,57 +210,75 @@
             </section>
 
             <!-- ================= REPORTS ================= -->
-            <section class="admin-view ofc-page ofc-main adm-pane" data-adm-panel="reports" aria-labelledby="admReportsTitle" hidden>
-                <div class="ofc-sticky">
-                    <div class="adm-bar-row">
-                        <h1 class="ofc-title" id="admReportsTitle">Reports</h1>
-                        <button class="ofc-btn is-small" type="button" data-open="export"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Export</button>
-                    </div>
-                    <div class="ofc-seg" id="admPeriodTabs" role="tablist" aria-label="Period">
-                        <button type="button" role="tab" data-period="today">Today</button>
-                        <button type="button" role="tab" data-period="week">This week</button>
-                        <button type="button" role="tab" data-period="month">This month</button>
-                        <button type="button" role="tab" data-period="quarter">This quarter</button>
+            <!-- reports.js fills this page. Each card is one part of the report, with its own files. -->
+            <section class="admin-view ofc-page ofc-main adm-pane rp" data-adm-panel="reports" aria-labelledby="admReportsTitle" hidden>
+                <div class="rp-head">
+                    <h1 class="ofc-title" id="admReportsTitle">Reports</h1>
+                    <div class="rp-head-act">
+                        <label class="rp-pick"><span class="sr-only">Office</span><select id="rpOffice"><option value="">All offices</option></select></label>
+                        <button class="ofc-btn is-primary" type="button" data-report="full"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Full report</button>
                     </div>
                 </div>
-                <p class="ofc-note" id="admPeriodNote">Loading…</p>
-                <div class="adm-kpis" id="admKpis"></div>
-                <section class="ofc-card" aria-labelledby="admInsightsTitle">
-                    <div class="ofc-sec-head"><h2 id="admInsightsTitle">What stands out</h2></div>
-                    <ul class="adm-insights" id="admInsights"></ul>
-                </section>
-                <div class="adm-cols-wide">
-                    <section class="ofc-card" aria-labelledby="admTrendTitle">
-                        <div class="ofc-sec-head">
-                            <h2 id="admTrendTitle">Visits per day</h2>
-                            <button class="ofc-link" type="button" id="admTrendTableBtn" aria-expanded="false">Show as table</button>
+                <div class="rp-periods" id="rpPeriods" role="group" aria-label="Period"></div>
+                <form class="rp-dates" id="rpDates" hidden novalidate>
+                    <label>From<input type="date" id="rpFrom"></label>
+                    <label>To<input type="date" id="rpTo"></label>
+                    <button class="ofc-btn is-primary" type="submit">Show</button>
+                    <p class="rp-error" id="rpDatesError" role="alert" hidden></p>
+                </form>
+                <p class="ofc-note" id="rpRange" aria-live="polite">Loading…</p>
+                <div class="rp-body" id="rpBody" hidden>
+                    <div class="rp-kpis" id="rpKpis"></div>
+                    <section class="rp-card" aria-labelledby="rpStandTitle">
+                        <div class="rp-card-head"><h2 id="rpStandTitle">What stands out</h2><button class="ofc-btn" type="button" data-report="summary">Download</button></div>
+                        <ul class="rp-stand" id="rpStand"></ul>
+                    </section>
+                    <div class="rp-columns">
+                        <div class="rp-column">
+                            <section class="rp-card" aria-labelledby="rpDaysTitle">
+                                <div class="rp-card-head"><h2 id="rpDaysTitle">Visits per day</h2><button class="ofc-btn" type="button" data-report="days">Download</button></div>
+                                <div class="rp-chart" id="rpDaysChart"></div>
+                                <div class="rp-under">
+                                    <p class="ofc-note" id="rpDaysNote"></p>
+                                    <button class="ofc-link" type="button" id="rpDaysTableBtn" aria-expanded="false" aria-controls="rpDaysTable">Show as table</button>
+                                </div>
+                                <div class="rp-grid" id="rpDaysTable" hidden></div>
+                            </section>
+                            <section class="rp-card is-third" aria-labelledby="rpReasonsTitle">
+                                <div class="rp-card-head"><h2 id="rpReasonsTitle">Why people visit</h2><button class="ofc-btn" type="button" data-report="reasons">Download</button></div>
+                                <ul class="rp-bars" id="rpReasons"></ul>
+                            </section>
                         </div>
-                        <div class="adm-chart" id="admTrendChart"></div>
-                        <p class="ofc-note" id="admTrendNote"></p>
-                        <div class="adm-table-wrap" id="admTrendTable" hidden></div>
+                        <div class="rp-column">
+                            <section class="rp-card is-second" aria-labelledby="rpOfficesTitle">
+                                <div class="rp-card-head"><h2 id="rpOfficesTitle">Offices</h2><button class="ofc-btn" type="button" data-report="offices">Download</button></div>
+                                <ul class="rp-bars has-notes" id="rpOffices"></ul>
+                            </section>
+                            <section class="rp-card is-fourth" aria-labelledby="rpHoursTitle">
+                                <div class="rp-card-head"><h2 id="rpHoursTitle">Busiest hours</h2><button class="ofc-btn" type="button" data-report="hours">Download</button></div>
+                                <div class="rp-chart" id="rpHours"></div>
+                            </section>
+                        </div>
+                    </div>
+                    <section class="rp-card" aria-labelledby="rpMapTitle">
+                        <div class="rp-card-head has-more">
+                            <h2 id="rpMapTitle">Walking routes</h2>
+                            <button class="ofc-btn is-quiet" type="button" data-open="routes">Open route map</button>
+                            <button class="ofc-btn" type="button" data-report="map">Download</button>
+                        </div>
+                        <div class="rp-map" id="rpMap" tabindex="0" role="group" aria-label="Walking routes map"></div>
+                        <div class="rp-map-foot">
+                            <div class="rp-map-key" id="rpMapKey"></div>
+                            <ul class="rp-says" id="rpMapSays"></ul>
+                        </div>
                     </section>
-                    <section class="ofc-card" aria-labelledby="admOfficeBarsTitle">
-                        <div class="ofc-sec-head"><h2 id="admOfficeBarsTitle">Offices</h2></div>
-                        <p class="ofc-note">Visits in this period, and how long each office takes to answer a request (working hours, Monday to Friday, 8 AM to 5 PM).</p>
-                        <div class="adm-hbars" id="admOfficeBars"></div>
-                    </section>
-                    <section class="ofc-card" aria-labelledby="admPurposeTitle">
-                        <div class="ofc-sec-head"><h2 id="admPurposeTitle">Why people visit</h2></div>
-                        <div class="adm-hbars" id="admPurposeBars"></div>
-                    </section>
-                    <section class="ofc-card" aria-labelledby="admHeatTitle">
-                        <div class="ofc-sec-head"><h2 id="admHeatTitle">Busiest hours</h2></div>
-                        <div class="adm-heat" id="admHeat"></div>
-                        <div class="adm-heat-key" aria-hidden="true"><span>Fewer</span><i class="is-1"></i><i class="is-2"></i><i class="is-3"></i><i class="is-4"></i><span>More check-ins</span></div>
+                    <section class="rp-card" aria-labelledby="rpListTitle">
+                        <div class="rp-card-head"><h2 id="rpListTitle">List of visits</h2><button class="ofc-btn" type="button" data-report="list">Download</button></div>
+                        <p class="ofc-note" id="rpListNote"></p>
+                        <div class="rp-grid" id="rpList"></div>
                     </section>
                 </div>
-                <section class="ofc-card" aria-labelledby="admRoutesTitle">
-                    <div class="ofc-sec-head">
-                        <h2 id="admRoutesTitle">Walking routes</h2>
-                        <button class="ofc-btn is-small" type="button" data-open="routes">Open route map</button>
-                    </div>
-                    <p class="ofc-note">Where visitors really walked after the gate scan, by office and gate, from the GPS they agreed to share.</p>
-                </section>
+                <div class="rp-tip" id="rpTip" hidden></div>
             </section>
 
             <!-- ================= CAMPUS MAP ================= -->
@@ -392,6 +411,7 @@
                 <h2 id="admRoutesSheetTitle">Walking routes</h2>
                 <p class="ofc-note" id="admRoutesPeriod">The paths visitors walk most often.</p>
             </div>
+            <button class="ofc-btn is-small adm-routes-save" type="button" data-report="map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Download</button>
             <button class="ofc-x" type="button" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
         </header>
         <!-- Each tracked visit's real walk, through the GPS readings its phone sent (admin.js, Walking
@@ -438,7 +458,33 @@
         </div>
     </dialog>
 
-    <!-- The printable monthly report and the password slips: filled by admin.js, shown only when printing. -->
+    <!-- The report viewer (reports.js): the pages as they will be saved or printed, and what goes in them. -->
+    <dialog class="rp-viewer" id="rpViewer" aria-labelledby="rpTitle">
+        <header class="rp-top">
+            <button class="rp-icon" type="button" id="rpClose" data-close-sheet aria-label="Back to Reports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
+            <div class="rp-name"><h2 id="rpTitle"></h2><small id="rpMeta" aria-live="polite"></small></div>
+            <div class="rp-zoom" id="rpZoom" role="group" aria-label="Page size">
+                <button class="rp-icon" type="button" data-rp-zoom="out" aria-label="Smaller"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+                <button class="rp-fit" type="button" data-rp-zoom="fit">Fit</button>
+                <button class="rp-icon" type="button" data-rp-zoom="in" aria-label="Bigger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+            </div>
+        </header>
+        <div class="rp-parts" id="rpParts" role="group" aria-label="Which report"></div>
+        <div class="rp-view">
+            <div class="rp-pages" id="rpPages" tabindex="0" role="group" aria-label="Preview"></div>
+            <aside class="rp-side" id="rpSide">
+                <div class="rp-options" id="rpOptions"></div>
+                <div class="rp-foot">
+                    <button class="ofc-btn rp-more" type="button" id="rpMore" aria-expanded="false" aria-controls="rpOptions">Options</button>
+                    <button class="ofc-btn is-primary" type="button" id="rpSave">Download</button>
+                    <button class="ofc-btn rp-print" type="button" id="rpPrint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V3h10v6M7 17H4v-7h16v7h-3M7 14h10v7H7z"/></svg>Print</button>
+                    <p class="rp-file" id="rpFile"></p>
+                </div>
+            </aside>
+        </div>
+    </dialog>
+
+    <!-- The report's pages (reports.js) or the password slips (admin.js), shown only when printing. -->
     <div class="adm-print" id="admPrint" aria-hidden="true"></div>
 
     <dialog class="admin-dialog reset-dialog" id="analyticsResetDialog" aria-labelledby="analyticsResetTitle">
@@ -527,6 +573,13 @@
     <script src="campus_photo_editor.js?v=20261211-1"></script>
     <script src="campus_inside_editor.js?v=20261211-2"></script>
     <script src="campus_trip.js?v=20261212-2"></script>
-    <script src="admin.js?v=20261214-1"></script>
+    <script src="office_people.js?v=20261228-9"></script>
+    <!-- Reports (REPORTS.md): drawing, the walking map, the pages, Excel, then the page itself. -->
+    <script src="report_draw.js?v=20261228-9"></script>
+    <script src="report_map.js?v=20261228-9"></script>
+    <script src="report_pages.js?v=20261228-9"></script>
+    <script src="report_excel.js?v=20261228-9"></script>
+    <script src="reports.js?v=20261228-9"></script>
+    <script src="admin.js?v=20261228-9"></script>
 </body>
 </html>

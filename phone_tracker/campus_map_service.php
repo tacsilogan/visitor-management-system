@@ -177,6 +177,12 @@ function campus_map_load(mysqli $conn): array
     return $campus;
 }
 
+/** Two different sites, both known. */
+function campus_sites_apart(string $a, string $b): bool
+{
+    return $a !== "" && $b !== "" && !campus_same_site($a, $b);
+}
+
 /** The site an office is on (campus_office_sites), or "" when not set. */
 function campus_office_site(array $campus, string $officeCode): string
 {

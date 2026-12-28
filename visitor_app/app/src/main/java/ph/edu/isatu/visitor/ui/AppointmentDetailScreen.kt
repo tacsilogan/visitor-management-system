@@ -7,10 +7,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,22 +20,23 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.HourglassTop
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -59,6 +62,7 @@ import ph.edu.isatu.visitor.data.AppointmentDto
 import ph.edu.isatu.visitor.data.CampusMapData
 import ph.edu.isatu.visitor.data.QrPassDto
 import ph.edu.isatu.visitor.data.TrackingData
+import ph.edu.isatu.visitor.data.WalkInTimeDto
 import ph.edu.isatu.visitor.navigation.OfficeDirections
 import ph.edu.isatu.visitor.navigation.toDirections
 import ph.edu.isatu.visitor.service.VisitorTrackingService
@@ -73,6 +77,10 @@ fun AppointmentDetailScreen(
     notice: String? = null,
     savingPeople: Boolean = false,
     peopleError: String? = null,
+    /** Sent a moment ago: the screen says what happens next, with Done at the bottom. */
+    justBooked: Boolean = false,
+    /** Another office can be added to the visit on campus (ONE_VISIT.md). */
+    onAddOffice: (() -> Unit)? = null,
 ) {
     BackHandler(onBack = viewModel::closeAppointment)
     val context = LocalContext.current
@@ -112,6 +120,13 @@ fun AppointmentDetailScreen(
         if (appointment.status == "approved" && appointment.qrPass != null) {
             while (true) {
                 delay(3_000)
+                viewModel.pollSelectedAppointment(appointment.id)
+            }
+        }
+        // The office may answer while the visitor is looking.
+        if (appointment.status == "pending_approval") {
+            while (true) {
+                delay(15_000)
                 viewModel.pollSelectedAppointment(appointment.id)
             }
         }
@@ -194,6 +209,7 @@ fun AppointmentDetailScreen(
                 viewModel.reportArrival(appointment.id, stopId, method, distance, accuracy)
             },
             onAskForHelp = viewModel::askOfficeForHelp,
+            onAddOffice = onAddOffice,
         )
         return
     }
@@ -208,9 +224,16 @@ fun AppointmentDetailScreen(
     val pass = appointment.qrPass
     val canCancel = appointment.status in listOf("pending_approval", "approved", "reschedule_proposed")
     Box(Modifier.fillMaxSize()) {
+    val waiting = appointment.status == "pending_approval"
     DetailScaffold(
-        if (pass != null) "Your pass" else "Visit details",
+        if (justBooked || waiting) "Your visit" else if (pass != null) "Your pass" else "Visit details",
         viewModel::closeAppointment,
+        bottomBar = {
+            when {
+                justBooked -> StepButton("Done", ready = true, busy = false, error = "", onClick = viewModel::closeAppointment)
+                appointment.status == "rejected" -> StepButton("Choose another time", ready = true, busy = busy, error = "") { viewModel.bookAgain(appointment) }
+            }
+        },
     ) { outerModifier ->
         LazyColumn(
             modifier = outerModifier.fillMaxSize(),
@@ -224,21 +247,29 @@ fun AppointmentDetailScreen(
                     appointment, pass, busy, directions, { showDirections = true },
                     onCancel = if (canCancel) ({ showCancel = true }) else null,
                     onChangePeople = if (appointment.peopleEditable) openChangePeople else null,
+                    justBooked = justBooked,
                 )
                 return@LazyColumn
             }
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(appointment.office.name, style = MaterialTheme.typography.headlineMedium)
-                        appointment.registrationCode?.let { Text(it, color = MutedInk) }
-                    }
-                    IconButton(onClick = viewModel::refreshSelectedAppointment, enabled = !busy) {
-                        Icon(Icons.Rounded.Refresh, "Refresh")
+            if (waiting) {
+                item { ResultHeading("Request sent", "You'll get a notification when ${theOffice(appointment.office.name)} answers.", Icons.Rounded.Check, IsatuGreen) }
+            } else if (appointment.status == "rejected") {
+                item { ResultHeading("The office declined", appointment.rejectionReason.ifBlank { "They can't meet you at that time." }, Icons.Rounded.Close, MaterialTheme.colorScheme.error) }
+            } else {
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(appointment.office.name, style = MaterialTheme.typography.headlineMedium)
+                            appointment.registrationCode?.let { Text(it, color = MutedInk) }
+                        }
+                        IconButton(onClick = viewModel::refreshSelectedAppointment, enabled = !busy) {
+                            Icon(Icons.Rounded.Refresh, "Refresh")
+                        }
                     }
                 }
+                item { StatusPill(appointment.status) }
             }
-            item { StatusPill(appointment.status) }
+            changedPersonNote(appointment)?.let { (name, rest) -> item { Note(name, rest, NoteTone.AMBER) } }
             if (appointment.status == "completed" && appointment.checkedInAt != null && appointment.visit == null) {
                 item {
                     VisitSummaryCard(appointment.checkedInAt, appointment.completedAt, appointment.checkoutMethod)
@@ -262,43 +293,20 @@ fun AppointmentDetailScreen(
                     }
                 }
             }
-            if (appointment.status == "pending_approval") {
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = YellowSurface),
-                        border = BorderStroke(1.dp, Color(0xFFF4D86C)),
-                        shape = RoundedCornerShape(18.dp),
-                    ) {
-                        Row(Modifier.padding(18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Icon(Icons.Rounded.HourglassTop, contentDescription = null, tint = Color(0xFF9A6700))
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Request submitted", style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    "The office is reviewing your request. Its decision will appear in Notifications.",
-                                    color = MutedInk,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
             item {
-                DetailCard {
-                    Text("Visit information", style = MaterialTheme.typography.titleLarge, color = IsatuBlueDark)
-                    HorizontalDivider(color = BorderSoft)
-                    DetailLine("Visitor type", if (appointment.visitType == "walk_in") "Walk-in" else "Appointment")
-                    DetailLine("Destination", appointment.office.name)
-                    DetailLine("Schedule", formatDateTime(appointment.scheduledStartAt))
-                    DetailLine("Until", formatDateTime(appointment.scheduledEndAt))
-                    DetailLine("Purpose", appointment.purpose)
-                    DetailLine("Subject", appointment.subject)
-                    if (appointment.additionalDetails.isNotBlank()) DetailLine("Details", appointment.additionalDetails)
+                Slip {
+                    SlipRow("Office", appointment.office.name, first = true)
+                    SlipRow("Person", appointment.person?.name ?: "Anyone in the office")
+                    SlipRow("Time", visitTimeText(appointment))
+                    SlipRow("Reason", appointment.purpose, appointment.subject)
+                    if (appointment.additionalDetails.isNotBlank()) SlipRow("More details", appointment.additionalDetails)
                 }
             }
+            if (waiting) item { NextSteps(sentAt = appointment.createdAt, offices = 1) }
             if (appointment.people.isNotEmpty() || appointment.peopleEditable) {
                 item { PeopleDetailsCard(appointment.people, appointment.peopleEditable, openChangePeople) }
             }
-            if (appointment.rejectionReason.isNotBlank()) {
+            if (appointment.rejectionReason.isNotBlank() && appointment.status != "rejected") {
                 item {
                     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFFFE8E6)), shape = RoundedCornerShape(16.dp)) {
                         Column(Modifier.padding(16.dp)) {
@@ -386,6 +394,7 @@ fun AppointmentDetailScreen(
     if (showCancel) {
         CancelAppointmentDialog(
             stop = appointment.visit != null,
+            walkIn = appointment.visitType == "walk_in",
             onDismiss = { showCancel = false },
             onConfirm = { reason ->
                 viewModel.cancelAppointment(appointment.id, reason)
@@ -401,8 +410,7 @@ fun AppointmentDetailScreen(
             text = {
                 Text(
                     "This declines the suggested time${if (pendingProposal.slots.size == 1) "" else "s"}. " +
-                        "The booking form opens with ${appointment.office.name}, your purpose, and your subject " +
-                        "already filled in, so you only need to pick a new time.",
+                        "Your other answers are kept, so you only choose a new time.",
                 )
             },
             confirmButton = {
@@ -425,7 +433,13 @@ internal fun LazyListScope.passItems(
     onHowToFind: () -> Unit,
     onCancel: (() -> Unit)?,
     onChangePeople: (() -> Unit)? = null,
+    justBooked: Boolean = false,
 ) {
+    if (justBooked) {
+        item { ResultHeading("Your pass is ready", "Show it with your valid ID at the gate before ${formatTimeOfDay(pass.validUntil)}.", Icons.Rounded.Check, IsatuGreen) }
+    }
+    if (appointment.visitType == "walk_in") item { WalkInTimeNote(appointment.walkInTime) }
+    changedPersonNote(appointment)?.let { (name, rest) -> item { Note(name, rest, NoteTone.AMBER) } }
     item {
         PassCard(
             payload = pass.token.ifBlank { pass.payload },
@@ -440,15 +454,15 @@ internal fun LazyListScope.passItems(
     item {
         PassDetails(
             lines = buildList {
-                add("Purpose" to appointment.purpose)
-                add("Subject" to appointment.subject)
-                if (appointment.additionalDetails.isNotBlank()) add("Additional details" to appointment.additionalDetails)
+                add("Person" to (appointment.person?.name ?: "Anyone in the office"))
+                add("Reason" to listOf(appointment.purpose, appointment.subject).filter(String::isNotBlank).joinToString(": "))
+                if (appointment.additionalDetails.isNotBlank()) add("More details" to appointment.additionalDetails)
                 add("The guard can scan it" to formatVisitTime(pass.validFrom, pass.validUntil))
             },
             note = "Keep your pass private: don't share screenshots.",
         )
     }
-    onCancel?.let { cancel -> item { QuietCancelButton("Cancel visit", !busy, cancel) } }
+    onCancel?.let { cancel -> item { QuietCancelButton(if (appointment.visitType == "walk_in") "Cancel this walk-in" else "Cancel visit", !busy, cancel) } }
     item { Spacer(Modifier.height(18.dp)) }
 }
 
@@ -458,38 +472,71 @@ private fun formatVisitDate(value: String): String = runCatching {
     target.format(requireNotNull(source.parse(value)))
 }.getOrDefault(value)
 
+/** The office gave the visit to someone else: "Maria Santos will meet you in place of Jose Ramirez." */
+internal fun changedPersonNote(appointment: AppointmentDto): Pair<String, String>? {
+    val person = appointment.person ?: return null
+    val before = person.before?.takeIf { it.isNotBlank() } ?: return null
+    return "${person.name.ifBlank { "Someone in the office" }} will meet you in place of $before." to "Your time stays the same."
+}
+
+/** The time of a walk-in on its pass: kept for a while, sure, or open to others again. */
 @Composable
-private fun DetailCard(content: @Composable ColumnScope.() -> Unit) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, BorderSoft),
-        shape = RoundedCornerShape(18.dp),
-    ) {
-        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            content()
-        }
+internal fun WalkInTimeNote(time: WalkInTimeDto?) {
+    val start = time?.start
+    val lost = time?.lost
+    val later = "You can still come. You get the next free time at the gate, if there is one."
+    when {
+        start != null && time.sure -> Note("Your time is ${formatTimeOfDay(start)}.", tone = NoteTone.GOLD, icon = Icons.Rounded.Schedule)
+        start != null -> Note(
+            "Be at the gate by ${formatTimeOfDay(time.keptUntil.orEmpty())} to keep ${formatTimeOfDay(start)}.",
+            "After that, others can take it.",
+            NoteTone.GOLD,
+            Icons.Rounded.Schedule,
+        )
+        lost != null -> Note("${formatTimeOfDay(lost)} is open to others again.", later, NoteTone.AMBER)
+        else -> Note("You have no set time yet.", later, NoteTone.AMBER)
     }
 }
 
+/** After a request: what was done, what happens now, and what comes after. */
 @Composable
-private fun DetailLine(label: String, value: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(label, color = MutedInk, style = MaterialTheme.typography.bodyMedium)
-        Text(value)
+internal fun NextSteps(sentAt: String, offices: Int) {
+    val steps = listOf(
+        "You sent the request" to formatDateTime(sentAt),
+        (if (offices > 1) "Each office answers" else "The office answers") to "If the time doesn't work, they can suggest another.",
+        "You get your pass" to "Show it at the gate with a valid ID.",
+    )
+    Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
+        steps.forEachIndexed { index, (title, line) ->
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        Modifier.padding(top = 3.dp).size(18.dp)
+                            .background(when (index) { 0 -> IsatuGreen; 1 -> IsatuYellow; else -> AppBackground }, CircleShape)
+                            .border(2.5.dp, when (index) { 0 -> IsatuGreen; 1 -> IsatuYellow; else -> Color(0xFFA9B6C7) }, CircleShape),
+                    )
+                    if (index < steps.lastIndex) Box(Modifier.width(2.5.dp).weight(1f).background(Color(0xFFCFD8E4)))
+                }
+                Column(Modifier.padding(bottom = 14.dp)) {
+                    Text(title, fontWeight = FontWeight.SemiBold, color = Ink)
+                    if (line.isNotBlank()) Text(line, style = MaterialTheme.typography.bodyMedium, color = MutedInk)
+                }
+            }
+        }
     }
 }
 
 /** Cancels a single visit, or one [stop] of a visit to several offices. */
 @Composable
-private fun CancelAppointmentDialog(stop: Boolean, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+private fun CancelAppointmentDialog(stop: Boolean, walkIn: Boolean, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
     var reason by remember { mutableStateOf("") }
-    val what = if (stop) "stop" else "visit"
+    val what = if (stop) "stop" else if (walkIn) "walk-in" else "visit"
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Cancel this $what?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("The office will be notified and the slot will become available to another visitor.")
+                Text("The office is told, and the time opens to others.")
                 OutlinedTextField(reason, { reason = it.take(500) }, label = { Text("Reason (optional)") }, minLines = 2)
             }
         },

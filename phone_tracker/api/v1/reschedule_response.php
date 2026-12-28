@@ -22,7 +22,7 @@ $conn->begin_transaction();
 try {
     $lookup = $conn->prepare(
         "SELECT p.id, p.appointment_id, p.proposed_by_user_id, p.status AS proposal_status,
-                p.response_deadline, a.office_code, a.status AS appointment_status, a.visitor_full_name
+                p.response_deadline, a.office_code, a.status AS appointment_status, a.visitor_full_name" . office_people_columns($conn, "a") . "
          FROM appointment_reschedule_proposals p
          INNER JOIN appointments a ON a.id = p.appointment_id
          WHERE p.id = ? AND a.visitor_user_id = ? FOR UPDATE"
@@ -58,24 +58,20 @@ try {
         if ($start <= new DateTime("now")) {
             throw new DomainException("The selected schedule has already passed");
         }
+        office_times_lock($conn, [$officeCode]);
         $availability = office_availability_check($conn, $officeCode, $start, $end, $appointmentId);
         if (!$availability["available"]) {
             throw new DomainException($availability["message"] . " Ask the office for another schedule.");
         }
-        // A stop of a multi-stop visit must still fit around the visit's other stops.
-        // A time on another day takes the stop out of the visit; it then gets its own pass.
+        $person = office_person_load($conn, (int) ($proposal["person_id"] ?? 0));
+        $personReason = $person ? office_person_time_reason($conn, $person, $start, $end, $appointmentId) : null;
+        if ($personReason !== null) {
+            throw new DomainException($personReason . " Choose another time, or ask the office.");
+        }
+        // A time near one of the visit's other stops is the visitor's choice. A time on another
+        // day takes the stop out of the visit; it then gets its own pass.
         $visit = visit_for_appointment($conn, $appointmentId, true);
         $leavesVisit = $visit && $start->format("Y-m-d") !== (string) $visit["visit_date"];
-        if ($visit && !$leavesVisit) {
-            $clash = visit_find_schedule_clash($conn, $visitorUserId, $start, $end, $appointmentId, (int) $visit["id"]);
-            if ($clash) {
-                throw new DomainException(
-                    "This time is too close to your " . appointment_office_label((string) $clash["office_code"])
-                    . " stop at " . date("g:i A", (int) strtotime((string) $clash["scheduled_start_at"]))
-                    . ". Choose another proposed time or decline."
-                );
-            }
-        }
         $toStatus = $visit && !$leavesVisit && $visit["status"] === "checked_in" ? "checked_in" : "approved";
         $startSql = $start->format("Y-m-d H:i:s");
         $endSql = $end->format("Y-m-d H:i:s");

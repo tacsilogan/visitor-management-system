@@ -1,0 +1,36 @@
+{
+ "success": true,
+ "data": {
+  "office_code": "IT",
+  "person_id": null,
+  "walk_in": {
+   "kind": "next",
+   "line": "Full until 7:00 PM",
+   "blocked": null,
+   "person_blocked": false,
+   "why": "",
+   "start": "2026-12-28 19:00:00",
+   "kept_until": "2026-12-28 18:17:13",
+   "after_scan": false
+  },
+  "booking_blocked": null,
+  "next_today": "2026-12-28 19:00:00",
+  "days": [
+   {
+    "date": "2026-12-28",
+    "free": 8,
+    "why": ""
+   },
+   {
+    "date": "2026-12-29",
+    "free": 46,
+    "why": ""
+   },
+   {
+    "date": "2026-12-30",
+    "free": 45,
+    "why": ""
+   }
+  ]
+ }
+}

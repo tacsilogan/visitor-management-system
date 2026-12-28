@@ -98,11 +98,44 @@ data class OfficeRuleDto(
     val capacity: Int? = null,
 )
 
+/** Right now: [state] "open", "break", "closed", "paused" or "not_accepting", with its name and end. */
+data class OfficeOpenDto(
+    val state: String = "open",
+    val label: String = "",
+    val until: String? = null,
+)
+
+/** What someone who comes now finds there: [line] is "Free now", "Full until 10:30 AM", "Opens 1:00 PM"… */
+data class WalkInStateDto(
+    val kind: String = "free",
+    val line: String = "",
+    /** One sentence when no walk-in is possible, or null. */
+    val blocked: String? = null,
+    val opensAt: String? = null,
+)
+
+/** [state] "in", "later" today, "away" or "off"; [text] is "In today until 5:00 PM". */
+data class OfficePersonStatusDto(val state: String = "", val text: String = "")
+
+/** Someone in an office a visitor can ask for (PEOPLE_AND_WALKINS.md). [days] counts from Monday, 1. */
+data class OfficePersonDto(
+    val id: Long = 0,
+    val name: String = "",
+    val position: String = "",
+    val status: OfficePersonStatusDto = OfficePersonStatusDto(),
+    val days: List<Int> = emptyList(),
+)
+
 data class OfficeDto(
     val code: String = "",
     val name: String = "",
     /** Where the office is, e.g. "CCI Building, 2nd floor, Room 201". */
     val location: String = "",
+    /** The part of the campus it is in, like "Old Site"; empty when not set. */
+    val site: String = "",
+    val people: List<OfficePersonDto> = emptyList(),
+    val walkIn: WalkInStateDto = WalkInStateDto(),
+    val openStatus: OfficeOpenDto = OfficeOpenDto(),
     val acceptingVisitors: Boolean = false,
     val unavailableReason: String = "",
     val availableAgainAt: String? = null,
@@ -111,15 +144,23 @@ data class OfficeDto(
     val weeklyHours: List<OfficeRuleDto> = emptyList(),
 )
 
+/** What stops this visitor from a walk-in or a booking now: one sentence, or null. */
+data class BookingLimitsDto(
+    val walkInBlocked: String? = null,
+    val bookingBlocked: String? = null,
+)
+
 data class OfficesData(
     val offices: List<OfficeDto> = emptyList(),
+    val limits: BookingLimitsDto = BookingLimitsDto(),
     val timezone: String = "Asia/Manila",
 )
 
-data class AvailabilitySlotDto(
+/** One time of a day, [free] or taken. */
+data class DayTimeDto(
     val scheduledStartAt: String = "",
     val scheduledEndAt: String = "",
-    val remainingCapacity: Int = 0,
+    val free: Boolean = false,
 )
 
 data class AvailabilityData(
@@ -130,7 +171,55 @@ data class AvailabilityData(
     val slotDurationMinutes: Int = 30,
     val acceptingVisitors: Boolean = false,
     val message: String? = null,
-    val slots: List<AvailabilitySlotDto> = emptyList(),
+    /** The free times and the taken ones, in order. */
+    val times: List<DayTimeDto> = emptyList(),
+)
+
+/** The walk-in offer of an office, or of one person there (booking_options.php). */
+data class WalkInOfferDto(
+    /** "free", "next", "shut", "full" or "off". */
+    val kind: String = "free",
+    val line: String = "",
+    /** Why no walk-in is possible, or null. */
+    val blocked: String? = null,
+    /** Only the chosen person can't be seen: anyone in the office still can. */
+    val personBlocked: Boolean = false,
+    /** Why there is no sure time within the hour, or empty. */
+    val why: String = "",
+    /** The time the pass keeps, when there is one, and until when to be at the gate for it. */
+    val start: String? = null,
+    val keptUntil: String? = null,
+    /** The time comes with the guard's scan. */
+    val afterScan: Boolean = false,
+)
+
+/** A day that can be booked: [free] times left, or [why] none ("Full", "Closed", "Away", "Not in"). */
+data class BookingDayDto(val date: String = "", val free: Int = 0, val why: String = "")
+
+/** GET booking_options.php: "When do you want to come?" */
+data class BookingOptionsData(
+    val officeCode: String = "",
+    val walkIn: WalkInOfferDto = WalkInOfferDto(),
+    val bookingBlocked: String? = null,
+    /** The first time today that can still be booked. */
+    val nextToday: String? = null,
+    val days: List<BookingDayDto> = emptyList(),
+)
+
+/** Who a visit is for. [before] is the name it was changed from, when the office changed it. */
+data class BookedPersonDto(val id: Long? = null, val name: String = "", val before: String? = null)
+
+/**
+ * The time of a walk-in. [start] is null when it has none; [lost] is the time it had. It is kept
+ * until [keptUntil], or [sure] once the visitor is at the office.
+ */
+data class WalkInTimeDto(
+    val start: String? = null,
+    val end: String? = null,
+    val keptUntil: String? = null,
+    val sure: Boolean = false,
+    val lost: String? = null,
+    val afterScan: Boolean = false,
 )
 
 data class OfficeSummaryDto(val code: String = "", val name: String = "")
@@ -224,6 +313,10 @@ data class AppointmentDto(
     val office: OfficeSummaryDto = OfficeSummaryDto(),
     val purpose: String = "",
     val subject: String = "",
+    /** Who in the office the visit is for; null for anyone there. */
+    val person: BookedPersonDto? = null,
+    /** The time of a walk-in; null for a booking. */
+    val walkInTime: WalkInTimeDto? = null,
     val scheduledStartAt: String = "",
     val scheduledEndAt: String = "",
     val status: String = "pending_approval",
@@ -243,10 +336,99 @@ data class AppointmentDto(
     val people: List<PersonDto> = emptyList(),
     /** Whether the visitor can still change [people] here (until the guard checks them in). */
     val peopleEditable: Boolean = false,
+    /**
+     * On campus, where this office stands in the visit (ONE_VISIT.md): "way", "here", "done",
+     * "booked", "ask" or "gone", and a line like "10:30 AM, kept until 10:45 AM".
+     */
+    val state: String? = null,
+    val line: String? = null,
 )
 
+/** An office of the visit on campus now ([RunningVisitDto]). */
+data class RunningOfficeDto(
+    val appointmentId: Long = 0,
+    val office: OfficeSummaryDto = OfficeSummaryDto(),
+    val site: String = "",
+    /** At the other site: past a gate. */
+    val pastGate: Boolean = false,
+    val person: BookedPersonDto? = null,
+    val visitType: String = "walk_in",
+    val scheduledStartAt: String = "",
+    val scheduledEndAt: String = "",
+    val state: String = "",
+    val line: String = "",
+    val walkInTime: WalkInTimeDto? = null,
+    val canRemove: Boolean = false,
+)
+
+/** The visit on campus now (ONE_VISIT.md): one gate scan, and offices can be added to it. */
+data class RunningVisitDto(
+    val appointmentId: Long = 0,
+    /** Null while it is still a visit to one office. */
+    val visitId: Long? = null,
+    val number: String = "",
+    val checkedInAt: String = "",
+    /** Out for now since then; the same pass brings the visitor back in. */
+    val pausedAt: String? = null,
+    val qrPayload: String = "",
+    val hereId: Long? = null,
+    val nextId: Long? = null,
+    val laterId: Long? = null,
+    val canAdd: Boolean = false,
+    val offices: List<RunningOfficeDto> = emptyList(),
+) {
+    val here: RunningOfficeDto? get() = offices.firstOrNull { it.appointmentId == hereId }
+    val next: RunningOfficeDto? get() = offices.firstOrNull { it.appointmentId == nextId }
+    val later: RunningOfficeDto? get() = offices.firstOrNull { it.appointmentId == laterId }
+}
+
+data class RunningVisitData(val visit: RunningVisitDto? = null)
+
+/** An office that can be added to the visit now. */
+data class OfficeOptionDto(
+    val code: String = "",
+    val name: String = "",
+    val site: String = "",
+    val pastGate: Boolean = false,
+    val line: String = "",
+    val canAdd: Boolean = false,
+)
+
+data class OfficeOptionsData(val offices: List<OfficeOptionDto> = emptyList())
+
+/** [how]: "go" (a time is kept), "wait" (no sure time) or "later" (a time today the office approves). */
+data class WhenChoiceDto(val how: String = "", val title: String = "", val note: String = "")
+
+data class LaterTimeDto(val start: String = "", val end: String = "", val free: Boolean = false)
+
+/** When the visitor can go to an office from inside (running_visit.php?office_code=). */
+data class WhenChoicesData(
+    val office: OfficeOptionDto = OfficeOptionDto(),
+    val blocked: String? = null,
+    val why: String = "",
+    val choices: List<WhenChoiceDto> = emptyList(),
+    val laterTimes: List<LaterTimeDto> = emptyList(),
+    /** "Old Site" when the office is past the gate. */
+    val otherSite: String = "",
+    val people: List<OfficePersonDto> = emptyList(),
+)
+
+/** POST running_visit.php: [action] "add" an office, or "remove" the one with [appointmentId]. */
+data class ChangeVisitRequest(
+    val action: String,
+    val appointmentId: Long? = null,
+    val officeCode: String? = null,
+    val how: String? = null,
+    val start: String? = null,
+    val personId: Long? = null,
+    val purpose: String? = null,
+    val subject: String? = null,
+)
+
+data class ChangeVisitData(val addedId: Long = 0, val visit: RunningVisitDto? = null)
+
 /**
- * One campus trip with two or three office stops on the same day. Each stop is approved
+ * One campus trip with several office stops on the same day. Each stop is approved
  * by its own office; the visit has a single QR pass and a single tracking session.
  */
 data class VisitDto(
@@ -260,6 +442,10 @@ data class VisitDto(
     val checkoutMethod: String? = null,
     val trackingAppointmentId: Long? = null,
     val currentStopId: Long? = null,
+    /** Out for now since then (ONE_VISIT.md). */
+    val pausedAt: String? = null,
+    /** On campus: another office can be added. */
+    val canAdd: Boolean = false,
     val qrPass: QrPassDto? = null,
     val stops: List<AppointmentDto> = emptyList(),
     /** The people coming with the visitor, on the visit's one pass. */
@@ -276,6 +462,7 @@ data class VisitStopRequest(
     val additionalDetails: String,
     val scheduledStartAt: String,
     val scheduledEndAt: String,
+    val personId: Long? = null,
 )
 
 data class CreateVisitRequest(
@@ -292,6 +479,7 @@ data class VisitActionData(val visitId: Long = 0, val status: String = "", val c
 
 data class AppointmentsData(
     val appointments: List<AppointmentDto> = emptyList(),
+    val runningVisit: RunningVisitDto? = null,
     val pagination: PaginationDto = PaginationDto(),
 )
 
@@ -311,6 +499,7 @@ data class CreateAppointmentRequest(
     val deviceName: String,
     val locationConsent: LocationConsentRequest,
     val people: List<PersonRequest> = emptyList(),
+    val personId: Long? = null,
 )
 
 data class CancelAppointmentRequest(val appointmentId: Long, val reason: String)
@@ -449,6 +638,9 @@ data class DirectionStepDto(
 
 /** One office stop on the campus map. Coordinates are null until an admin places the pin. */
 data class CampusStopDto(
+    /** On campus, where it stands in the visit, and its time in one line ([AppointmentDto.state]). */
+    val state: String? = null,
+    val line: String = "",
     val appointmentId: Long = 0,
     val officeCode: String = "",
     val label: String = "",
@@ -516,6 +708,8 @@ data class ExitPolicyDto(
     val outsideConfirmationPoints: Int = 3,
     val outsideConfirmationSeconds: Int = 300,
     val boundaryBufferMeters: Double = 25.0,
+    /** An office later today: staying outside then keeps the visit instead of ending it (ONE_VISIT.md). */
+    val laterVisitAt: String? = null,
 )
 
 /**

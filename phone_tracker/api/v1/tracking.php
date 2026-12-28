@@ -62,7 +62,7 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
     api_success([
         "appointment_id" => $appointmentId,
         "appointment_status" => $appointment["status"],
-        "tracking_allowed" => $appointment["status"] === "checked_in",
+        "tracking_allowed" => $appointment["status"] === "checked_in" && empty($appointment["paused_at"]),
         "session" => $loadSession(),
         "policy" => $policy,
         "server_time" => date("Y-m-d H:i:s"),
@@ -85,6 +85,9 @@ if ($action === "stop") {
 }
 if ($appointment["status"] !== "checked_in") {
     api_fail("Tracking starts only after Security checks the visitor in", 409);
+}
+if (!empty($appointment["paused_at"])) {
+    api_fail("You're out for now, so nothing is shared. It starts again when the guard scans your pass.", 409);
 }
 $consent = $conn->prepare(
     "SELECT id FROM visitor_consents

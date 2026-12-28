@@ -241,6 +241,11 @@ class GuidanceEngineTest {
         )
         assertTrue(outside.prompts.single().urgent)
         assertTrue(engine.step(fix(240.0, 10), campus = campus).prompts.isEmpty())
+        assertEquals(
+            "with an office later today the visit is kept",
+            listOf("You are outside the campus. Your 2:00 PM visit is kept. Show your pass at the gate when you come back."),
+            GuidanceEngine().step(fix(230.0, 0), campus = campus.copy(keptVisit = "2:00 PM")).prompts.map { it.text },
+        )
 
         val back = engine.step(fix(100.0, 20), campus = campus)
         assertEquals(GuidancePhase.NAVIGATING, back.snapshot.phase)

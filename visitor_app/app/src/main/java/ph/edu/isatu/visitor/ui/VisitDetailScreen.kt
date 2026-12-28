@@ -26,7 +26,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.HourglassTop
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -75,8 +77,15 @@ fun VisitDetailScreen(
     notice: String? = null,
     savingPeople: Boolean = false,
     peopleError: String? = null,
+    /** Sent a moment ago: the screen says what happens next, with Done at the bottom. */
+    justBooked: Boolean = false,
+    /** Another office can be added to the visit on campus (ONE_VISIT.md). */
+    onAddOffice: (() -> Unit)? = null,
 ) {
     BackHandler(onBack = viewModel::closeVisit)
+    // Out for now: the pass, no map, and nothing is shared until the guard scans it again.
+    val paused = visit.status == "checked_in" && visit.pausedAt != null
+    val onCampus = visit.status == "checked_in" && !paused
     val context = LocalContext.current
     var showCancel by remember { mutableStateOf(false) }
     // Who's coming, on the visit's one pass, until the guard checks the visitor in (GROUP_VISITS.md).
@@ -104,8 +113,11 @@ fun VisitDetailScreen(
         }
     }
 
-    LaunchedEffect(visit.id, visit.status, visit.qrPass != null) {
-        when (visit.status) {
+    LaunchedEffect(paused) {
+        if (paused && trackingAppointmentId != null) VisitorTrackingService.pause(context)
+    }
+    LaunchedEffect(visit.id, visit.status, paused, visit.qrPass != null) {
+        when (if (paused) "open" else visit.status) {
             "open" -> while (true) {
                 // Poll quickly while the pass may be scanned at the gate; otherwise just
                 // pick up office decisions.
@@ -136,8 +148,8 @@ fun VisitDetailScreen(
     // The campus map: on opening, whenever the current stop changes (an office marked its
     // meeting done), and every minute. With a pass it is loaded once ahead of the visit, for the
     // directions and to keep them on the phone.
-    LaunchedEffect(trackingAppointmentId, visit.status == "checked_in", visit.currentStopId, visit.qrPass != null) {
-        if (visit.status != "checked_in" || trackingAppointmentId == null) {
+    LaunchedEffect(trackingAppointmentId, onCampus, visit.currentStopId, visit.stops.size, visit.qrPass != null) {
+        if (!onCampus || trackingAppointmentId == null) {
             if (visit.status == "open" && visit.qrPass != null) visit.stops.firstOrNull()?.let { viewModel.loadCampusMap(it.id) }
             return@LaunchedEffect
         }
@@ -155,7 +167,7 @@ fun VisitDetailScreen(
         }
     }
 
-    if (visit.status == "checked_in" && trackingAppointmentId != null) {
+    if (onCampus && trackingAppointmentId != null) {
         val firstStop = visit.stops.firstOrNull()
         TrackingMapScreen(
             visit = CampusVisit(
@@ -190,6 +202,7 @@ fun VisitDetailScreen(
             },
             onAskForHelp = viewModel::askOfficeForHelp,
             onMeetingOver = viewModel::reportMeetingOver,
+            onAddOffice = onAddOffice,
         )
         return
     }
@@ -203,12 +216,33 @@ fun VisitDetailScreen(
 
     val pass = visit.qrPass
     Box(Modifier.fillMaxSize()) {
-    DetailScaffold(if (pass != null) "Your pass" else "Visit details", viewModel::closeVisit) { outerModifier ->
+    val waiting = visit.status == "open" && pass == null && visit.stops.any { it.status == "pending_approval" }
+    DetailScaffold(
+        if (justBooked || waiting) "Your visit" else if (pass != null) "Your pass" else "Visit details",
+        viewModel::closeVisit,
+        bottomBar = { if (justBooked) StepButton("Done", ready = true, busy = false, error = "", onClick = viewModel::closeVisit) },
+    ) { outerModifier ->
         LazyColumn(
             modifier = outerModifier.fillMaxSize(),
             contentPadding = PaddingValues(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            val firstStop = visit.stops.firstOrNull()
+            if (paused) {
+                val later = visit.stops.firstOrNull { it.state in setOf("booked", "ask") }
+                item {
+                    Note(
+                        "Out for now. " + (later?.let { "Your ${formatTimeOfDay(it.scheduledStartAt)} visit is kept." } ?: "Your visit is kept."),
+                        listOfNotNull(later?.let { "${it.office.name}." }, "Show this same pass when you come back.").joinToString(" "),
+                        NoteTone.GOLD,
+                        Icons.Rounded.Schedule,
+                    )
+                }
+            } else if (pass != null && firstStop?.visitType == "walk_in") {
+                if (justBooked) item { ResultHeading("Your pass is ready", "Show it with your valid ID at the gate before ${formatTimeOfDay(pass.validUntil)}.", Icons.Rounded.Check, IsatuGreen) }
+                item { WalkInTimeNote(firstStop.walkInTime) }
+            }
+            visit.stops.mapNotNull(::changedPersonNote).forEach { (name, rest) -> item { Note(name, rest, NoteTone.AMBER) } }
             if (pass != null) {
                 // One pass for every office, QR code first. The screen checks for the check-in
                 // scan every 3 seconds, so it needs no refresh button.
@@ -222,11 +256,13 @@ fun VisitDetailScreen(
                         onChangePeople = if (visit.peopleEditable) openChangePeople else null,
                     )
                 }
+            } else if (waiting) {
+                item { ResultHeading("Request sent", "You'll get a notification when each office answers.", Icons.Rounded.Check, IsatuGreen) }
             } else {
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Multi-stop visit", style = MaterialTheme.typography.headlineMedium)
+                            Text("Your visit", style = MaterialTheme.typography.headlineMedium)
                             Text("${visit.visitCode} • ${formatVisitDay(visit.visitDate)}", color = MutedInk)
                         }
                         IconButton(onClick = { viewModel.openVisit(visit.id) }, enabled = !busy) {
@@ -239,7 +275,6 @@ fun VisitDetailScreen(
                     item { VisitSummaryCard(visit.checkedInAt, visit.completedAt, visit.checkoutMethod) }
                 }
             }
-            val waitingStops = visit.stops.count { it.status == "pending_approval" }
             val actionStops = visit.stops.count { it.status == "reschedule_proposed" }
             if (visit.status == "open" && actionStops > 0) {
                 item {
@@ -248,18 +283,11 @@ fun VisitDetailScreen(
                         body = "Open the highlighted stop to accept the suggested time or choose another one.",
                     )
                 }
-            } else if (visit.status == "open" && visit.qrPass == null && waitingStops > 0) {
-                item {
-                    NoticeCard(
-                        title = "Waiting for office approval",
-                        body = "Each office reviews its own stop. Your pass appears as soon as one office approves.",
-                    )
-                }
             }
             if (pass == null && (visit.people.isNotEmpty() || visit.peopleEditable)) {
                 item { PeopleDetailsCard(visit.people, visit.peopleEditable, openChangePeople) }
             }
-            item { Text("Office stops", style = MaterialTheme.typography.titleLarge, color = IsatuBlueDark) }
+            item { Text(if (paused) "Your visit today" else "Your offices", style = MaterialTheme.typography.titleLarge, color = IsatuBlueDark) }
             itemsIndexed(visit.stops, key = { _, stop -> stop.id }) { index, stop ->
                 val place = places.firstOrNull { it.appointmentId == stop.id }?.toDirections()
                 VisitStopCard(
@@ -273,10 +301,11 @@ fun VisitDetailScreen(
                 item {
                     PassDetails(
                         lines = listOf("The guard can scan it" to formatVisitTime(pass.validFrom, pass.validUntil)),
-                        note = "One scan checks you in for every approved stop. Keep your pass private: don't share screenshots.",
+                        note = "One scan is enough for every office. Keep your pass private: don't share screenshots.",
                     )
                 }
             }
+            if (waiting) item { NextSteps(sentAt = firstStop?.createdAt.orEmpty(), offices = visit.stops.size) }
             if (visit.status == "open") {
                 item {
                     if (pass != null) {
@@ -371,10 +400,16 @@ private fun VisitStopCard(number: Int, stop: AppointmentDto, where: String, onHo
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(stop.office.name, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    if (stop.visitType == "walk_in") "Walk-in" else formatTimeSpan(stop.scheduledStartAt, stop.scheduledEndAt),
+                    when {
+                        !stop.line.isNullOrBlank() -> stop.line
+                        stop.visitType != "walk_in" -> formatTimeSpan(stop.scheduledStartAt, stop.scheduledEndAt)
+                        number == 1 -> visitTimeText(stop)
+                        else -> "Walk-in, after the first office"
+                    },
                     color = MutedInk,
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                stop.person?.let { Text(it.name, style = MaterialTheme.typography.bodyMedium, color = Ink) }
                 Text(stop.subject, style = MaterialTheme.typography.bodySmall, color = MutedInk, maxLines = 1)
                 if (where.isNotBlank()) Text(where, style = MaterialTheme.typography.bodySmall, color = MutedInk)
                 StatusPill(stop.status)

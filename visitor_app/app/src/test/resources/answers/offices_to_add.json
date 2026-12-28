@@ -1,0 +1,34 @@
+{
+ "success": true,
+ "data": {
+  "offices": [
+   {
+    "code": "CASHIER",
+    "name": "Cashier Office",
+    "site": "Old Site",
+    "past_gate": true,
+    "kind": "free",
+    "line": "Free now",
+    "can_add": true
+   },
+   {
+    "code": "CS",
+    "name": "CCI CS Office",
+    "site": "New Site",
+    "past_gate": false,
+    "kind": "next",
+    "line": "Full until 6:30 PM",
+    "can_add": true
+   },
+   {
+    "code": "DEANS",
+    "name": "CCI Dean's Office",
+    "site": "New Site",
+    "past_gate": false,
+    "kind": "free",
+    "line": "Free now",
+    "can_add": true
+   }
+  ]
+ }
+}

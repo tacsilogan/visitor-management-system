@@ -124,15 +124,26 @@ $place = function (array $stop) use ($pins, $offices, $directions, $arrivals, $r
         // When the office pressed Mark meeting done, so the app can say so with the next stop.
         "completed_at" => $stop["completed_at"] ?? null,
         // Who ended it: "staff" when someone pressed it, "schedule" when its booked time ran out
-        // first (appointment_maintenance.php), null while it goes on. After "schedule" the app asks
-        // the visitor whether the meeting is really over before guiding them on (NEXT_STOP.md).
-        "completed_by" => ($stop["status"] ?? "") === "completed"
-            ? (($endedBy[(int) $stop["id"]] ?? null) !== null ? "staff" : "schedule")
-            : null,
+        // first (appointment_maintenance.php), "moved" when the visitor went on to the next office
+        // or site (ONE_VISIT.md), null while it goes on. After "schedule" the app asks the visitor
+        // whether the meeting is really over before guiding them on (NEXT_STOP.md).
+        "completed_by" => match (true) {
+            ($stop["status"] ?? "") !== "completed" => null,
+            !empty($stop["done_how"]) => "moved",
+            default => ($endedBy[(int) $stop["id"]] ?? null) !== null ? "staff" : "schedule",
+        },
     ];
 };
 
 $stops = array_map($place, $stopRows);
+// Where each office stands in the visit on campus ("way", "here", "booked"…) and its time in one
+// line, like "10:30 AM, kept until 10:45 AM" (ONE_VISIT.md, from app 0.17.0).
+$moment = new DateTimeImmutable("now");
+$flow = visit_flow($stopRows, $moment);
+foreach ($flow["stops"] as $index => $stop) {
+    $stops[$index]["state"] = $stop["state"];
+    $stops[$index]["line"] = visit_stop_line($stop, $flow, $moment);
+}
 // The app joins the routes into one walkway network, so it can guide along walkways to any
 // office or gate instead of in a straight line.
 $walkingRoutes = array_map(function (array $route): array {
@@ -202,6 +213,9 @@ api_success([
         "outside_confirmation_points" => PRESENCE_EXIT_MIN_READINGS,
         "outside_confirmation_seconds" => PRESENCE_EXIT_CONFIRM_SECONDS,
         "boundary_buffer_meters" => PRESENCE_EDGE_TOLERANCE_METERS,
+        // An office later today: staying outside then keeps the visit instead of ending it
+        // (ONE_VISIT.md, from app 0.17.0).
+        "later_visit_at" => one_visit_ready($conn) ? ($flow["later"]["scheduled_start_at"] ?? null) : null,
     ],
     // Arrival: GPS must place the visitor within arrival_distance_meters of the office pin,
     // from a reading accurate to arrival_max_accuracy_meters, for several readings in a row.

@@ -59,6 +59,11 @@ JSON for this Android client file.
      chosen, so they can be edited again)
    - `phone_tracker/gate_types_migration.sql` (ways in and ways out: gate types and sites, crossings
      between the sites, and the guards' Let through and Let in; `GATE_TYPES.md`)
+   - `phone_tracker/office_people_migration.sql` (the people a visitor can ask for in each office;
+     `PEOPLE_AND_WALKINS.md`)
+   - `phone_tracker/walk_in_times_migration.sql` (a walk-in takes a time of the office)
+   - `phone_tracker/one_visit_migration.sql` (more offices in one visit, with one gate scan;
+     `ONE_VISIT.md`)
 
    An existing database only needs the files it is missing. Every migration can be run
    again safely. Do not import `app_users_office_code_migration.sql`,
@@ -229,24 +234,39 @@ HTTPS; `DEPLOYMENT.md` explains how to put the system online and build that app.
 
 ### Multi-stop visit
 
-1. In **Book**, choose **Appointment**, turn on **Visiting more than one office?**, pick
-   today, and add two offices at least 10 minutes apart (for example CS, then Dean's
-   Office).
+1. In **Book**, answer the steps for one office and choose **Book a day and time**, today. On the last
+   page tap **Add** next to **Another office on this trip** and choose a time at a second office at
+   least 10 minutes later (for example CS, then Dean's Office).
 2. Approve only the first stop from its Office account. Confirm the visit pass appears in
    the app and lists only that stop.
 3. Scan the visit pass from Security. Confirm one row and one map marker appear, and the
    app opens the campus map with the next stop.
 4. Approve the second stop from its Office account while the visitor is checked in.
    Confirm it shows **Checked in** without another scan.
-5. From the first office, press **Mark meeting done**. Confirm the app moves to the next
-   stop and GPS keeps uploading.
+5. From the second office, press **Receive**. Confirm the first office is done by itself, the app shows
+   the second one, and GPS keeps uploading. (Or press **Meeting done** at the first office, and confirm
+   the app moves to the next stop.)
 6. Scan the visit pass again in Security and press **Check out**. Confirm both stops are
    completed and tracking stops.
-7. Choose **Walk-in**, turn on **Visiting more than one office?**, and list two offices.
-   Confirm the pass appears immediately and one scan checks in both offices.
+7. Choose **Now, as a walk-in** and add a second office on the last page. Confirm the pass appears
+   immediately, only the first office keeps a time, and one scan checks in both offices.
 8. On another visit, have one office press **Suggest another time** with a single option.
    Confirm the app offers **Accept suggested time** in one tap, and that **This time
    doesn't work** opens Book with the office, purpose, and subject filled in.
+
+### People, walk-ins and one visit
+
+1. On the Office page add two people under **People to visit** and set one of them away. In the app,
+   book that office and confirm both show, one with "Away".
+2. Make a walk-in, then look at the same office from a second visitor account. Confirm the walk-in's
+   time no longer shows as free, and that it is free again 15 minutes later without a scan.
+3. While the visitor is on campus, tap **Add an office** in the app. Confirm the new office sees them
+   without another gate scan.
+4. For a visitor registered by the guard, use **Send to another office** on the Office page, then
+   **Receive** at the next office. Confirm nobody had to go back to the gate.
+5. Give a visitor a booking for later today and scan their pass to leave. Press **Out for now, keep the
+   visit**, scan again, and confirm **Welcome back** lets them in without a new visit.
+6. In Admin's **Reports**, download the walking routes map as a picture and the Full report as a PDF.
 
 Record the phone model, Android version, tester, date, and any failed step. Do not use
 real visitor personal data during development testing.
